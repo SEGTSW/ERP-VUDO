@@ -554,6 +554,15 @@ describe('P&L з файлу замовника', () => {
     expect(p27.before).toBe(null);
     expect((await a.del('/api/finance/pnl/fixed/2026-08')).status).toBe(200);
     expect((await a.get('/api/finance/pnl?year=2026')).body.fact['2026-08'].orderCost).toBe(-4000);
+    // внесене в облік після імпорту додається до факту з файлу; перекази «не в P&L» — ні
+    await new Promise((r) => setTimeout(r, 5));
+    await a.post('/api/finance/cash', { ...expense(o.id, 1000), date: '2026-09-15' });
+    await a.post('/api/finance/cash', { ...expense(null, 200, { cat: 'Адміністративні', obj: 'СРМ' }), date: '2026-09-16' });
+    await a.post('/api/finance/cash', { ...expense(null, 50, { type: 'Дохід', cat: 'Інші', obj: 'Банк' }), date: '2026-09-17' });
+    await a.post(`/api/orders/${o.id}/payments`, { sum: 300, type: 'доплата', method: 'готівка', date: '2026-09-18' });
+    const p2 = (await a.get('/api/finance/pnl?year=2026')).body;
+    expect(p2.fact['2026-09']).toEqual({ income: 1247.41, orderCost: -1620.99, admin: -240.77, loan: 124.7, net: 410.35 - 1000 - 200 + 300 });
+    expect(p2.fact['2026-07']).toEqual({ income: 148.5, orderCost: -75.48, admin: -18.25, invPlus: 134.1, net: 188.87 });
   });
 });
 

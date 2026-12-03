@@ -40,6 +40,9 @@ export interface CashRow {
   derived: null | 'оплата' | 'дизайнер';
   updatedAt: string | null;
   updatedByName: string | null;
+  /** Коли внесено в систему; imported — операцію завантажено з файлу обліку */
+  createdAt: string;
+  imported: boolean;
 }
 
 /** SQL: спосіб оплати → каса. */
@@ -53,7 +56,8 @@ export async function cashRows(db: Db, opts: { orderId?: number; from?: string; 
   const r = await db.query<Omit<CashRow, 'line'>>(
     `SELECT * FROM (
        SELECT 'c' || c.id AS key, c.id AS "opId", c.date, c.type, c.cat, c.obj, c.order_id AS "orderId", c.counterparty,
-              c.note, c.account, c.sum, c.usd, c.rate, NULL AS derived, c.updated_at AS "updatedAt", u.name AS "updatedByName", c.id AS ord
+              c.note, c.account, c.sum, c.usd, c.rate, NULL AS derived, c.updated_at AS "updatedAt", u.name AS "updatedByName", c.id AS ord,
+              c.created_at AS "createdAt", c.source = 'import' AS imported
          FROM cash_ops c LEFT JOIN users u ON u.id = c.updated_by
        UNION ALL
        SELECT 'p' || p.id, NULL, p.date,
@@ -62,13 +66,13 @@ export async function cashRows(db: Db, opts: { orderId?: number; from?: string; 
               p.type || CASE WHEN coalesce(p.comment, '') <> '' THEN ' · ' || p.comment ELSE '' END,
               ${accountSql('p.method')},
               CASE WHEN p.type = 'повернення' THEN -p.sum ELSE p.sum END, NULL, NULL,
-              'оплата', NULL, NULL, p.id
+              'оплата', NULL, NULL, p.id, p.created_at, false
          FROM payments p JOIN orders o ON o.id = p.order_id JOIN clients cl ON cl.id = o.client_id
        UNION ALL
        SELECT 'd' || d.id, NULL, d.date, 'Витрата', 'Співпраці', 'Виплата', NULL,
               dc.name || CASE WHEN coalesce(dc.company, '') <> '' THEN ' · ' || dc.company ELSE '' END,
               'бонус дизайнеру' || CASE WHEN coalesce(d.comment, '') <> '' THEN ' · ' || d.comment ELSE '' END,
-              ${accountSql('d.method')}, -d.sum, NULL, NULL, 'дизайнер', NULL, NULL, d.id
+              ${accountSql('d.method')}, -d.sum, NULL, NULL, 'дизайнер', NULL, NULL, d.id, d.created_at, false
          FROM designer_payouts d JOIN clients dc ON dc.id = d.designer_id
      ) x
      WHERE ($1::bigint IS NULL OR x."orderId" = $1) AND ($2::date IS NULL OR x.date >= $2) AND ($3::date IS NULL OR x.date <= $3)

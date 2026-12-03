@@ -311,7 +311,7 @@ export async function importPnl(c: pg.PoolClient, p: PnlSheet, userId: number): 
   ] as const) {
     for (const m of list) {
       await c.query('DELETE FROM pnl_fact WHERE month = $1', [m]);
-      await c.query(`INSERT INTO pnl_fixed (month, note, created_by) VALUES ($1, $2, $3) ON CONFLICT (month) DO UPDATE SET note = EXCLUDED.note`, [m, note, userId]);
+      await c.query(`INSERT INTO pnl_fixed (month, note, created_by) VALUES ($1, $2, $3) ON CONFLICT (month) DO UPDATE SET note = EXCLUDED.note, created_at = now(), created_by = EXCLUDED.created_by`, [m, note, userId]);
     }
   }
   for (const x of p.facts) await c.query('INSERT INTO pnl_fact (month, line, amount) VALUES ($1, $2, $3)', [x.month, x.line, x.amount]);

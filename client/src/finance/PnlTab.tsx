@@ -239,7 +239,7 @@ export function PnlTab() {
       </div>
       {!!d.fixed.length && (
         <div className="note" style={{ marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
-          Факт із файлу (не з обліку). Повернути факт з обліку:
+          Факт із файлу + операції, внесені в облік після імпорту. Рахувати місяць повністю з обліку:
           {d.fixed.map((x) => (
             <span key={x.month} title={x.note}>
               <ConfirmButton className="mini" onConfirm={() => unfix.mutate(x.month)}>

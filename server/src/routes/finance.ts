@@ -12,7 +12,7 @@ import { badRequest, notFound } from '../errors.js';
 import { me, requireOwner } from '../auth/middleware.js';
 import { diffLine, writeLog } from '../audit.js';
 import { getSettings } from '../settings.js';
-import { balances, cashRows, loadArticles, orderFacts } from '../finance/cash.js';
+import { balances, cashRows, loadArticles, orderFacts, type CashRow } from '../finance/cash.js';
 import { fetchOrder, ownerFigures, compute } from '../orders/repo.js';
 import { opexInfo } from '../finance/opex.js';
 import { BEFORE_MONTH, importCash, importPnl, loadWorkbook, parseCashSheet, parsePnlSheet } from '../finance/import.js';
@@ -421,16 +421,22 @@ financeRouter.get('/finance/pnl', async (req, res) => {
   }
   const future = await futureCosts(pool, months, rows, today);
   // Місяці з фактом із файлу замовника: рядки і потік — з файлу
-  const fixed = await pool.query<{ month: string; note: string }>('SELECT month, note FROM pnl_fixed WHERE month LIKE $1 ORDER BY month', [`${year}-%`]);
+  const fixed = await pool.query<{ month: string; note: string; at: Date }>('SELECT month, note, created_at AS at FROM pnl_fixed WHERE month LIKE $1 ORDER BY month', [`${year}-%`]);
   const manual = await pool.query<{ month: string; line: string; kind: 'plan' | 'fact'; amount: number }>(
     'SELECT month, line, kind, amount FROM pnl_fact WHERE month LIKE $1 OR month = $2',
     [`${year}-%`, BEFORE_MONTH],
   );
-  for (const { month } of fixed.rows) {
+  for (const { month, at } of fixed.rows) {
     const f: Record<string, number> = { net: 0 };
     for (const x of manual.rows.filter((r) => r.month === month)) {
       f[x.line] = x.amount;
       f.net = Math.round((f.net! + x.amount) * 100) / 100;
+    }
+    // + операції, внесені в систему вже після імпорту файлу (їх у файлі немає). Перекази «не в P&L» не додаються.
+    for (const r of rows) {
+      if (r.date.slice(0, 7) !== month || r.imported || r.line === 'none' || new Date(r.createdAt) <= at) continue;
+      f[r.line] = Math.round(((f[r.line] ?? 0) + r.sum) * 100) / 100;
+      f.net = Math.round((f.net! + r.sum) * 100) / 100;
     }
     fact[month] = f;
     const spent = (['orderCost', ...OPEX_LINES] as string[]).reduce((t, l) => t - Math.min(0, f[l] ?? 0), 0);
@@ -442,13 +448,18 @@ financeRouter.get('/finance/pnl', async (req, res) => {
   const before0 = firstFixed?.startsWith(String(year)) ? { plan: pick('plan'), fact: pick('fact') } : null;
   const notes = await pool.query<{ month: string; line: string; text: string }>('SELECT month, line, text FROM pnl_notes WHERE month LIKE $1', [`${year}-%`]);
   // (20) Залишок = Σ усіх операцій до кінця місяця: стартовий — усе до 1 січня
-  const fixedBefore = await pool.query<{ month: string; s: number }>(
-    `SELECT f.month, coalesce((SELECT sum(x.amount) FROM pnl_fact x WHERE x.month = f.month), 0)::numeric AS s FROM pnl_fixed f WHERE f.month < $1`,
+  const fixedBefore = await pool.query<{ month: string; s: number; at: Date }>(
+    `SELECT f.month, f.created_at AS at, coalesce((SELECT sum(x.amount) FROM pnl_fact x WHERE x.month = f.month), 0)::numeric AS s FROM pnl_fixed f WHERE f.month < $1`,
     [`${year}-01`],
   );
-  const fixedSet = new Set(fixedBefore.rows.map((x) => x.month));
+  const fixedAt = new Map(fixedBefore.rows.map((x) => [x.month, x.at]));
+  // У місяцях з фактом із файлу — лише операції, внесені після імпорту (як і в самому P&L)
+  const counted = (r: CashRow) => {
+    const at = fixedAt.get(r.date.slice(0, 7));
+    return !at || (!r.imported && r.line !== 'none' && new Date(r.createdAt) > at);
+  };
   const before =
-    (await cashRows(pool, { to: `${year - 1}-12-31` })).filter((r) => !fixedSet.has(r.date.slice(0, 7))).reduce((s, r) => s + r.sum, 0) +
+    (await cashRows(pool, { to: `${year - 1}-12-31` })).filter(counted).reduce((s, r) => s + r.sum, 0) +
     fixedBefore.rows.reduce((t, x) => t + x.s, 0);
   const plan = await pool.query<{ month: string; line: string; amount: number }>(
     'SELECT month, line, amount FROM pnl_plan WHERE month LIKE $1',
@@ -484,7 +495,7 @@ financeRouter.get('/finance/pnl', async (req, res) => {
     future,
     futureClosed,
     overrides,
-    fixed: fixed.rows,
+    fixed: fixed.rows.map(({ month, note }) => ({ month, note })),
     before: before0,
     notes: notes.rows,
     opening: Math.round(before * 100) / 100,
