@@ -143,7 +143,7 @@ function styleSheet(ws: ExcelJS.Worksheet, s: Sheet, logo: number) {
   }
   // Логотип праворуч від таблиці, через вузьку колонку-відступ
   ws.getColumn(n + 1).width = 3;
-  ws.addImage(logo, { tl: { col: n + 1, row: 0 }, ext: { width: 171, height: 51 } });
+  ws.addImage(logo, { tl: { col: n + 1, row: 0 }, ext: { width: 171, height: 33 } });
 }
 
 async function workbook(sheets: Sheet[]): Promise<Buffer> {

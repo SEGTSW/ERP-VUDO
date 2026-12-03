@@ -32,9 +32,9 @@ export function Login() {
           }
         }}
       >
-        <div className="brand" style={{ fontSize: 18 }}>
-          <i />
-          VUDO <small>ERP</small>
+        <div className="brand login-brand">
+          <img src="/logo-color.png" alt="VUDO" />
+          <small>ERP</small>
         </div>
         <h1>Вхід</h1>
         <label className="f">

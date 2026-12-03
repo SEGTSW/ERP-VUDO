@@ -37,8 +37,8 @@ export function Layout({ children }: { children: ReactNode }) {
       <aside className={`sidenav ${open ? 'open' : ''}`}>
         <div className="sn-top">
           <div className="brand">
-            <i />
-            VUDO <small>ERP</small>
+            <img src="/logo.png" alt="VUDO" />
+            <small>ERP</small>
           </div>
           <button type="button" className="btn sm menu-btn" aria-expanded={open} onClick={() => setOpen((v) => !v)}>
             {open ? 'Закрити' : 'Меню'}
