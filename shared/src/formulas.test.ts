@@ -122,8 +122,8 @@ describe('формати і ролі', () => {
   it('меню і стартовий розділ за ролями', () => {
     expect(navFor({ roles: ['Менеджер'] }).find((n) => n.key === 'finance')?.label).toBe('Борги');
     expect(navFor({ roles: ['Адмін'] }).find((n) => n.key === 'finance')?.label).toBe('Фінанси');
-    expect(navFor({ roles: ['Замірник', 'Монтажник'] }).map((n) => n.key)).toEqual(['myday', 'orders', 'plan', 'kb', 'notes']);
-    expect(navFor({ roles: ['Цех'] }).map((n) => n.key)).toEqual(['orders', 'stock', 'plan', 'kb', 'notes']);
+    expect(navFor({ roles: ['Замірник', 'Монтажник'] }).map((n) => n.key)).toEqual(['myday', 'orders', 'plan', 'calendar', 'kb', 'notes']);
+    expect(navFor({ roles: ['Цех'] }).map((n) => n.key)).toEqual(['orders', 'stock', 'plan', 'calendar', 'kb', 'notes']);
     expect(startSection({ roles: ['Монтажник'] })).toBe('myday');
     expect(startSection({ roles: ['Цех'], startSection: 'finance' })).toBe('orders');
     expect(moneyAccess({ roles: ['Цех', 'Менеджер'] })).toBe('pay');

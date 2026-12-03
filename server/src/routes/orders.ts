@@ -342,6 +342,7 @@ ordersRouter.delete('/orders/:id', requireOwner, async (req, res) => {
     await c.query('UPDATE stock_items SET from_order_id = NULL WHERE from_order_id = $1', [id]);
     await c.query('UPDATE stock_items SET res_order_id = NULL WHERE res_order_id = $1', [id]);
     await c.query('UPDATE payables SET order_id = NULL WHERE order_id = $1', [id]);
+    await c.query('UPDATE calendar_events SET order_id = NULL WHERE order_id = $1', [id]);
     for (const t of ['cash_ops', 'issues', 'plan_tasks', 'order_comments', 'order_files', 'payments', 'items', 'audit_log']) {
       await c.query(`DELETE FROM ${t} WHERE order_id = $1`, [id]);
     }

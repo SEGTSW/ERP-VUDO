@@ -125,3 +125,7 @@ export const FILE_EXTENSIONS = [
   'pdf', 'dwg', 'dxf', 'b3d', 'pro100', 'sto', 'zip', 'rar', 'doc', 'docx', 'xls', 'xlsx',
   'skp', '3ds', 'max',
 ] as const;
+
+/** Види подій календаря. */
+export const CAL_KINDS = ['Зустріч', 'План', 'Дзвінок', 'Нагадування', 'Інше'] as const;
+export type CalKind = (typeof CAL_KINDS)[number];

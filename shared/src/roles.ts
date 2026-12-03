@@ -43,7 +43,7 @@ export function moneyAccess(u: RoleHolder): MoneyAccess {
 }
 
 export type Section =
-  | 'myday' | 'orders' | 'crm' | 'plan' | 'stock' | 'clients' | 'finance'
+  | 'myday' | 'orders' | 'crm' | 'plan' | 'calendar' | 'stock' | 'clients' | 'finance'
   | 'contracts' | 'stats' | 'time' | 'kb' | 'notes' | 'settings';
 
 export interface NavItem {
@@ -58,6 +58,7 @@ export function navFor(u: RoleHolder): NavItem[] {
       { key: 'orders', label: 'Замовлення' },
       { key: 'crm', label: 'CRM' },
       { key: 'plan', label: 'Планування' },
+      { key: 'calendar', label: 'Календар' },
       { key: 'stock', label: 'Склад залишків' },
       { key: 'myday', label: 'Виїзди' },
       { key: 'clients', label: 'Клієнти' },
@@ -74,7 +75,7 @@ export function navFor(u: RoleHolder): NavItem[] {
   if (isField(u)) items.push({ key: 'myday', label: 'Мій день' });
   items.push({ key: 'orders', label: 'Замовлення' });
   if (isShop(u)) items.push({ key: 'stock', label: 'Склад залишків' });
-  items.push({ key: 'plan', label: 'Планування' }, { key: 'kb', label: 'База знань' }, { key: 'notes', label: 'Повідомлення' });
+  items.push({ key: 'plan', label: 'Планування' }, { key: 'calendar', label: 'Календар' }, { key: 'kb', label: 'База знань' }, { key: 'notes', label: 'Повідомлення' });
   return items;
 }
 

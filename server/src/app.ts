@@ -28,6 +28,7 @@ import { exportRouter } from './routes/export.js';
 import { contractsRouter } from './routes/contracts.js';
 import { primaryRouter } from './routes/primary.js';
 import { registersRouter } from './routes/registers.js';
+import { calendarRouter } from './routes/calendar.js';
 
 function clientDist(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -86,6 +87,7 @@ export function createApp() {
   api.use(ordersRouter);
   api.use(filesRouter);
   api.use(planRouter);
+  api.use(calendarRouter);
   api.use(issuesRouter);
   api.use(stockRouter);
   api.use(financeRouter);

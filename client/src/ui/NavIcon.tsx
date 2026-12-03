@@ -5,6 +5,7 @@ const PATHS: Record<Section, string> = {
   orders: "<path d=\"M8 6h12M8 12h12M8 18h12\"/><circle cx=\"4\" cy=\"6\" r=\".8\"/><circle cx=\"4\" cy=\"12\" r=\".8\"/><circle cx=\"4\" cy=\"18\" r=\".8\"/>",
   crm: "<rect x=\"3\" y=\"4\" width=\"5\" height=\"16\" rx=\"1.5\"/><rect x=\"10\" y=\"4\" width=\"5\" height=\"10\" rx=\"1.5\"/><rect x=\"17\" y=\"4\" width=\"4\" height=\"13\" rx=\"1.5\"/>",
   plan: "<path d=\"M3 5h18M3 19h18\"/><rect x=\"5\" y=\"8\" width=\"8\" height=\"3\" rx=\"1\"/><rect x=\"10\" y=\"13\" width=\"9\" height=\"3\" rx=\"1\"/>",
+  calendar: "<rect x=\"3\" y=\"5\" width=\"18\" height=\"16\" rx=\"2\"/><path d=\"M3 10h18M8 3v4M16 3v4\"/><rect x=\"7\" y=\"13\" width=\"3\" height=\"3\" rx=\".5\"/>",
   stock: "<path d=\"M3 8l9-5 9 5v13H3z\"/><path d=\"M7 21v-7h10v7M7 17h10\"/>",
   myday: "<path d=\"M12 21s-7-6.2-7-11.5A7 7 0 0 1 19 9.5C19 14.8 12 21 12 21z\"/><circle cx=\"12\" cy=\"9.5\" r=\"2.5\"/>",
   clients: "<circle cx=\"12\" cy=\"8\" r=\"3.5\"/><path d=\"M5 20c.8-3.6 3.6-5.5 7-5.5s6.2 1.9 7 5.5\"/>",

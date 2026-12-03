@@ -7,6 +7,7 @@ const STAGE: Record<Section, number> = {
   crm: 2,
   clients: 2,
   plan: 3,
+  calendar: 5,
   myday: 3,
   stock: 3,
   notes: 1,

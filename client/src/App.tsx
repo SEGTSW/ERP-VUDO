@@ -17,12 +17,14 @@ import { Contracts } from './pages/Contracts';
 import { Stats } from './pages/Stats';
 import { Time } from './pages/Time';
 import { Kb } from './pages/Kb';
+import { Calendar } from './pages/Calendar';
 
 const PAGES: Partial<Record<Section, () => React.JSX.Element>> = {
   orders: Orders,
   crm: Crm,
   clients: Clients,
   plan: Plan,
+  calendar: Calendar,
   myday: MyDay,
   stock: Stock,
   finance: Finance,
