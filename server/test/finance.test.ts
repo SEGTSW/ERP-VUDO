@@ -217,6 +217,21 @@ describe('оплати, борги, дизайнерам, нарахування
     expect(r.rows.find((x: { name: string }) => x.name === 'Роман')).toMatchObject({ roles: ['Цех'], seller: false, pay: null });
     expect(r.rows.some((x: { name: string }) => x.name === 'Звільнений')).toBe(false);
     expect(r.total).toBe(450);
+    // ставка з місяця: діє далі, минулі місяці не змінює
+    const roman = r.rows.find((x: { name: string }) => x.name === 'Роман');
+    expect((await a.agent.put(`/api/money/salaries/${roman.id}/rate`).set('X-VUDO', '1').send({ since: '2026-02', amount: 20000 })).status).toBe(200);
+    expect((await a.agent.put(`/api/money/salaries/${roman.id}/rate`).set('X-VUDO', '1').send({ since: '2026-04', amount: 25000 })).status).toBe(200);
+    r = (await a.get('/api/money/salaries?from=2026-01-01&to=2026-05-31')).body;
+    // січень — без ставки, лютий–березень по 20 000, квітень–травень по 25 000
+    expect(r.rows.find((x: { id: number }) => x.id === roman.id)).toMatchObject({ rate: 25000, base: 90000, pay: 90000 });
+    r = (await a.get('/api/money/salaries?from=2026-03-01&to=2026-03-31')).body;
+    expect(r.rows.find((x: { id: number }) => x.id === roman.id)).toMatchObject({ rate: 20000, pay: 20000 });
+    // зміна з березня замінює і пізнішу ставку
+    await a.agent.put(`/api/money/salaries/${roman.id}/rate`).set('X-VUDO', '1').send({ since: '2026-03', amount: 22000 });
+    r = (await a.get('/api/money/salaries?from=2026-02-01&to=2026-05-31')).body;
+    expect(r.rows.find((x: { id: number }) => x.id === roman.id).base).toBe(20000 + 22000 * 3);
+    const m = await loginAs('iryna');
+    expect((await m.agent.put(`/api/money/salaries/${roman.id}/rate`).set('X-VUDO', '1').send({ since: '2026-03', amount: 1 })).status).toBe(403);
   });
 });
 

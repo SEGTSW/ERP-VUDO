@@ -345,6 +345,20 @@ moneyRouter.post('/money/designers/:id/payouts', requireOwner, async (req, res) 
 
 /* ---------- 10.6 Нарахування ЗП: усі активні працівники; % від продажів — лише менеджерам і власнику ---------- */
 
+/** Місяці 'YYYY-MM', яких торкається період (без меж — лише поточний місяць). */
+function monthsOf(from?: string, to?: string): string[] {
+  const cur = kyivToday().slice(0, 7);
+  let a = (from ?? to ?? cur).slice(0, 7);
+  const b = (to ?? from ?? cur).slice(0, 7);
+  const out: string[] = [];
+  while (a <= b && out.length < 240) {
+    out.push(a);
+    const [y, m] = a.split('-').map(Number) as [number, number];
+    a = m === 12 ? `${y + 1}-01` : `${y}-${String(m + 1).padStart(2, '0')}`;
+  }
+  return out;
+}
+
 moneyRouter.get('/money/salaries', requireOwner, async (req, res) => {
   const q = period.parse(req.query);
   if (q.from && q.to && q.from > q.to) throw badRequest('Дата «від» пізніша за «до».');
@@ -360,13 +374,51 @@ moneyRouter.get('/money/salaries', requireOwner, async (req, res) => {
       GROUP BY manager_id`,
     [q.from ?? null, q.to ?? null, REFUSAL],
   );
+  const rates = await pool.query<{ userId: number; since: string; amount: number }>(
+    'SELECT user_id AS "userId", since, amount FROM salary_rates ORDER BY since',
+  );
+  const months = monthsOf(q.from, q.to);
+  /** Ставка, що діє в місяці m: останній запис з since <= m. */
+  const rateAt = (uid: number, m: string) => {
+    let v: number | null = null;
+    for (const x of rates.rows) if (x.userId === uid && x.since <= m) v = x.amount;
+    return v;
+  };
   const pct = s.mgrPct;
   const rows = people.rows.map((p) => {
     const x = r.rows.find((y) => y.managerId === p.id);
     const sales = x?.sales ?? 0;
     const seller = p.roles.some((r) => r === 'Менеджер' || r === 'Адмін');
-    return { id: p.id, name: p.name, roles: p.roles, seller, contracts: x?.n ?? 0, sales, pay: seller && pct != null && pct > 0 ? Math.round(sales * pct) / 100 : null };
+    const rate = rateAt(p.id, months[months.length - 1]!);
+    const base = months.reduce((t, m) => t + (rateAt(p.id, m) ?? 0), 0);
+    const bonus = seller && pct != null && pct > 0 ? Math.round(sales * pct) / 100 : 0;
+    const has = base > 0 || bonus > 0 || rate != null;
+    return { id: p.id, name: p.name, roles: p.roles, seller, contracts: x?.n ?? 0, sales, rate, base, bonus, pay: has ? Math.round((base + bonus) * 100) / 100 : null };
   });
-  res.json({ rows, pct, total: rows.reduce((t, x) => t + (x.pay ?? 0), 0) });
+  res.json({ rows, pct, months: months.length, total: Math.round(rows.reduce((t, x) => t + (x.pay ?? 0), 0) * 100) / 100 });
 });
 
+/** Ставка працівника, грн/міс, з місяця since; пізніші ставки замінюються цією. */
+moneyRouter.put('/money/salaries/:userId/rate', requireOwner, async (req, res) => {
+  const userId = Number(req.params.userId);
+  const b = z
+    .object({
+      since: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
+      amount: z.number().min(0).max(100_000_000).nullable(),
+    })
+    .parse(req.body);
+  const u = me(req);
+  await tx(async (c) => {
+    const p = await c.query<{ name: string }>('SELECT name FROM users WHERE id = $1', [userId]);
+    if (!p.rows[0]) throw notFound('Працівника не знайдено.');
+    await c.query('DELETE FROM salary_rates WHERE user_id = $1 AND since >= $2', [userId, b.since]);
+    if (b.amount != null) await c.query('INSERT INTO salary_rates (user_id, since, amount) VALUES ($1,$2,$3)', [userId, b.since, b.amount]);
+    await writeLog(c, {
+      userId: u.id,
+      folder: 'fin',
+      finScope: 'report',
+      text: `Ставка «${p.rows[0].name}» з ${b.since}: ${b.amount != null ? `${money(b.amount)} на місяць` : 'прибрано'}`,
+    });
+  });
+  res.json({ ok: true });
+});

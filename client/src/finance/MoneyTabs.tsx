@@ -662,6 +662,21 @@ function PayoutModal({ r, onClose }: { r: DesRow; onClose: () => void }) {
 
 /* ---------- 10.6 Нарахування ЗП ---------- */
 
+const MONTH_NAMES = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+
+interface SalaryRow {
+  id: number;
+  name: string;
+  roles: string[];
+  seller: boolean;
+  contracts: number;
+  sales: number;
+  rate: number | null;
+  base: number;
+  bonus: number;
+  pay: number | null;
+}
+
 export function SalariesTab() {
   const qc = useQueryClient();
   const toast = useToast();
@@ -669,17 +684,26 @@ export function SalariesTab() {
   const qs = new URLSearchParams(period.p);
   const q = useQuery({
     queryKey: ['finance', 'salaries', qs.toString()],
-    queryFn: () => api.get<{ rows: { id: number; name: string; roles: string[]; seller: boolean; contracts: number; sales: number; pay: number | null }[]; pct: number | null; total: number }>(`/money/salaries?${qs}`),
+    queryFn: () => api.get<{ rows: SalaryRow[]; pct: number | null; months: number; total: number }>(`/money/salaries?${qs}`),
   });
+  const refresh = () => {
+    for (const k of ['finance', 'settings', 'log']) void qc.invalidateQueries({ queryKey: [k] });
+  };
   const setPct = useMutation({
     mutationFn: (v: number | null) => api.patch('/settings', { mgrPct: v }),
-    onSuccess: () => {
-      for (const k of ['finance', 'settings', 'log']) void qc.invalidateQueries({ queryKey: [k] });
-      toast('Збережено');
-    },
+    onSuccess: () => (refresh(), toast('Збережено')),
+    onError: (e) => toast(errorText(e), true),
+  });
+  // Ставка діє з місяця початку періоду (і далі, доки не змінять)
+  const since = (period.p.from || kyivToday()).slice(0, 7);
+  const sinceLabel = `${MONTH_NAMES[Number(since.slice(5)) - 1]} ${since.slice(0, 4)}`;
+  const setRate = useMutation({
+    mutationFn: (v: { id: number; amount: number | null }) => api.put(`/money/salaries/${v.id}/rate`, { since, amount: v.amount }),
+    onSuccess: () => (refresh(), toast(`Збережено — діє з ${sinceLabel}`)),
     onError: (e) => toast(errorText(e), true),
   });
   const d = q.data;
+  const multi = (d?.months ?? 1) > 1;
   return (
     <>
       <PeriodBar period={period}>
@@ -687,7 +711,7 @@ export function SalariesTab() {
           Менеджерам, % від продажів
           <NumberField
             value={d?.pct ?? null}
-            placeholder="вкажіть %"
+            placeholder="не нараховувати"
             onCommit={(v) => (v != null && (v < 0 || v > 100) ? toast('Вкажіть число від 0 до 100.', true) : setPct.mutate(v))}
           />
         </label>
@@ -698,9 +722,11 @@ export function SalariesTab() {
             <tr>
               <th>Працівник</th>
               <th>Роль</th>
-              <th className="r">Договорів за період</th>
-              <th className="r">Сума продажів</th>
-              <th className="r">Ставка</th>
+              <th className="r">Ставка, грн/міс</th>
+              {multi && <th className="r">Ставка × {d?.months} міс.</th>}
+              <th className="r">Договорів</th>
+              <th className="r">Продажі</th>
+              <th className="r">% від продажів</th>
               <th className="r">Нараховано</th>
             </tr>
           </thead>
@@ -709,10 +735,21 @@ export function SalariesTab() {
               <tr key={r.id} style={{ cursor: 'default' }}>
                 <td>{r.name}</td>
                 <td>{r.roles.join(', ')}</td>
+                <td className="r" style={{ width: 140 }}>
+                  <NumberField
+                    value={r.rate}
+                    min={0}
+                    placeholder="вкажіть"
+                    onCommit={(v) => (v != null && v < 0 ? toast('Ставка — не менше 0.', true) : v !== r.rate && setRate.mutate({ id: r.id, amount: v }))}
+                  />
+                </td>
+                {multi && <td className="r num">{r.base ? money(r.base) : '—'}</td>}
                 <td className="r num">{r.seller || r.contracts ? r.contracts : '—'}</td>
                 <td className="r num">{r.seller || r.contracts ? money(r.sales) : '—'}</td>
-                <td className="r num">{r.seller && d?.pct ? `${d.pct}%` : '—'}</td>
-                <td className="r num">{r.pay != null ? money(r.pay) : '—'}</td>
+                <td className="r num">{r.bonus ? money(r.bonus) : '—'}</td>
+                <td className="r num">
+                  <b>{r.pay != null ? money(r.pay) : '—'}</b>
+                </td>
               </tr>
             ))}
           </tbody>
@@ -721,11 +758,15 @@ export function SalariesTab() {
       </div>
       <div className="sums" style={{ margin: '14px 0' }}>
         <div>
-          <small>Разом до виплати</small>
+          <small>Разом нараховано за період</small>
           <b>{money(d?.total ?? 0)}</b>
         </div>
       </div>
-      <div className="note">Продаж зараховується в місяць підписання договору, за ціною договору (без Відмов). Ставка % діє для менеджерів і власника; задає її лише власник.</div>
+      <div className="note">
+        Ставку вписуйте прямо в таблицю — вона діє з {sinceLabel} (місяць початку періоду) і далі, доки її не зміните; минулі місяці не переписуються. Щоб
+        змінити ставку з іншого місяця — спершу виберіть цей місяць у періоді. Нараховано = ставка за кожен місяць періоду + % від продажів (менеджерам і
+        власнику, якщо % задано). Продаж зараховується в місяць підписання договору, за ціною договору (без Відмов).
+      </div>
     </>
   );
 }
