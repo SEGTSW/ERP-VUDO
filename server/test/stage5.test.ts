@@ -119,5 +119,15 @@ describe('експорт в Excel (12А)', () => {
     const m = await loginAs('iryna');
     const wm = await sheetsOf((await bin(m.agent.get('/api/export/finance'))).body);
     expect(wm.worksheets.map((w) => w.name)).toEqual(['Оплати', 'Борги', 'Борги без замовлень']);
+    // оформлення у стилі VUDO: бірюзова шапка з білим жирним, логотип, без сітки, колонтитул
+    const ws = wa.getWorksheet('P&L')!;
+    const h = ws.getRow(1).getCell(1);
+    expect(h.fill).toMatchObject({ type: 'pattern', fgColor: { argb: 'FF3D8C7F' } });
+    expect(h.font).toMatchObject({ bold: true, color: { argb: 'FFFFFFFF' } });
+    expect(ws.getImages()).toHaveLength(1);
+    expect(ws.views[0]).toMatchObject({ state: 'frozen', ySplit: 1, showGridLines: false });
+    expect(ws.headerFooter.oddFooter).toContain('VUDO');
+    expect(ws.getRow(2).getCell(1).font).toMatchObject({ italic: true }); // план
+    expect(ws.getRow(3).getCell(1).font).toMatchObject({ bold: true }); // факт
   });
 });

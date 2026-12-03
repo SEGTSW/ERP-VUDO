@@ -12,8 +12,9 @@ import { HttpError, badRequest, forbidden } from '../errors.js';
 import { me } from '../auth/middleware.js';
 import { writeLog } from '../audit.js';
 import { pool } from '../db.js';
-import { ACCOUNTS, FUTURE_CLOSED_LABEL, orderCostShown } from '@vudo/shared';
+import { ACCOUNTS, FIXED_PERIODS, FUTURE_CLOSED_LABEL, orderCostShown } from '@vudo/shared';
 import type { User } from '../users.js';
+import { LOGO_PNG_BASE64 } from '../export/logo.js';
 
 type Kind = 'text' | 'money' | 'date' | 'int' | 'num' | 'pct';
 interface Col {
@@ -22,10 +23,15 @@ interface Col {
   t?: Kind;
 }
 type Row = Record<string, unknown>;
+/** Вид рядка для звітів «план / факт» (P&L): план — курсивом сірим, факт — жирним, розділ — на бірюзовому тлі. */
+type Tone = 'plan' | 'fact' | 'section';
 interface Sheet {
   name: string;
   cols: Col[];
   rows: Row[];
+  tone?: (r: Row) => Tone | undefined;
+  /** Ключ колонки, яку підсвітити (поточний місяць). */
+  hiCol?: string;
 }
 
 /** Запит до власного API від імені користувача (та сама сесія — ті самі права). */
@@ -43,12 +49,115 @@ const toDate = (s: unknown) => {
   return Number.isNaN(d.getTime()) ? null : d;
 };
 
+/* ---------- Оформлення у стилі VUDO ---------- */
+
+const C = {
+  brand: 'FF3D8C7F',
+  brandDark: 'FF2F6F64',
+  text: 'FF222222',
+  muted: 'FF777777',
+  red: 'FFC0392B',
+  white: 'FFFFFFFF',
+  band: 'FFF5F9F8',
+  soft: 'FFE6F2F0',
+  hi: 'FFEEF6F4',
+  redSoft: 'FFFBEAE8',
+  line: 'FFCFE0DC',
+  lineStrong: 'FF9DBFB8',
+};
+const FONT = 'Arial';
+const fill = (argb: string): ExcelJS.Fill => ({ type: 'pattern', pattern: 'solid', fgColor: { argb } });
+const NUMERIC: Kind[] = ['money', 'int', 'num', 'pct'];
+/** Значення-позначки: зелені (так, сплачено…) і червоні (не сплачено, прострочено…). */
+const GOOD = new Set(['так', 'Сплачено', 'Оплачено', 'Повернено', 'виконано', 'за планом', 'активний']);
+const BAD = new Set(['Не сплачено', 'Не оплачено', 'Прострочено', 'Частково', 'вимкнено']);
+
+function styleSheet(ws: ExcelJS.Worksheet, s: Sheet, logo: number) {
+  const n = s.cols.length;
+  const header = ws.getRow(1);
+  header.height = 34;
+  s.cols.forEach((c, i) => {
+    const cell = header.getCell(i + 1);
+    cell.font = { name: FONT, size: 10, bold: true, color: { argb: C.white } };
+    cell.fill = fill(s.hiCol === c.k ? C.brandDark : C.brand);
+    cell.alignment = { horizontal: 'center', vertical: 'middle', wrapText: true };
+    cell.border = { bottom: { style: 'medium', color: { argb: C.brandDark } } };
+  });
+
+  s.rows.forEach((r, ri) => {
+    const row = ws.getRow(ri + 2);
+    row.height = 21;
+    const tone = s.tone?.(r);
+    const next = s.rows[ri + 1];
+    // Факт закриває групу «план / факт» — товща лінія знизу
+    const strong = tone === 'fact' || (tone === 'section' && (!next || s.tone?.(next) !== 'section'));
+    const banded = !s.tone && ri % 2 === 1;
+    s.cols.forEach((c, i) => {
+      const cell = row.getCell(i + 1);
+      const v = cell.value;
+      const num = NUMERIC.includes(c.t ?? 'text');
+      const font: Partial<ExcelJS.Font> = { name: FONT, size: 10, color: { argb: C.text } };
+      const al: Partial<ExcelJS.Alignment> = { vertical: 'middle', horizontal: c.t === 'date' ? 'center' : num ? 'right' : 'left' };
+      let bg: string | null = banded ? C.band : null;
+      if (i === 0) al.indent = 1;
+      if (tone === 'plan') Object.assign(font, { italic: true, color: { argb: C.muted } });
+      if (tone === 'fact') {
+        if (i === 1) font.color = { argb: C.muted };
+        else font.bold = true;
+      }
+      if (tone === 'section') {
+        bg = C.soft;
+        if (i === 0) font.bold = true;
+        if (i === 1) font.color = { argb: C.muted };
+      }
+      if (s.hiCol && c.k === s.hiCol && tone !== 'section') bg = C.hi;
+      if (typeof v === 'string' && !tone) {
+        if (v === 'Витрата') font.color = { argb: C.red };
+        else if (v === 'Дохід') Object.assign(font, { bold: true, color: { argb: C.brand } });
+        else if (GOOD.has(v)) {
+          Object.assign(font, { bold: true, color: { argb: C.brand } });
+          al.horizontal = 'center';
+          bg = C.soft;
+        } else if (BAD.has(v) || v.startsWith('прострочено')) {
+          Object.assign(font, { bold: true, color: { argb: C.red } });
+          al.horizontal = 'center';
+          bg = C.redSoft;
+        } else if (v === 'ні') {
+          font.color = { argb: C.muted };
+          al.horizontal = 'center';
+        }
+      }
+      cell.font = font;
+      cell.alignment = al;
+      if (bg) cell.fill = fill(bg);
+      cell.border = { bottom: { style: 'thin', color: { argb: strong ? C.lineStrong : C.line } } };
+    });
+  });
+
+  // Від'ємні суми — червоним
+  if (s.rows.length && s.cols.some((c) => NUMERIC.includes(c.t ?? 'text'))) {
+    ws.addConditionalFormatting({
+      ref: `A2:${ws.getColumn(n).letter}${s.rows.length + 1}`,
+      rules: [{ type: 'cellIs', operator: 'lessThan', formulae: ['0'], priority: 1, style: { font: { color: { argb: C.red } } } }],
+    });
+  }
+  // Логотип праворуч від таблиці, через вузьку колонку-відступ
+  ws.getColumn(n + 1).width = 3;
+  ws.addImage(logo, { tl: { col: n + 1, row: 0 }, ext: { width: 171, height: 51 } });
+}
+
 async function workbook(sheets: Sheet[]): Promise<Buffer> {
   const wb = new ExcelJS.Workbook();
   wb.creator = 'VUDO ERP';
+  const logo = wb.addImage({ base64: LOGO_PNG_BASE64, extension: 'png' });
   for (const s of sheets) {
-    const ws = wb.addWorksheet(s.name.slice(0, 31));
-    ws.addRow(s.cols.map((c) => c.h)).font = { bold: true };
+    const ws = wb.addWorksheet(s.name.slice(0, 31), {
+      properties: { tabColor: { argb: C.brand } },
+      views: [{ state: 'frozen', ySplit: 1, showGridLines: false, zoomScale: 110 }],
+      pageSetup: { orientation: 'landscape', paperSize: 9, fitToPage: true, fitToWidth: 1, fitToHeight: 0, printTitlesRow: '1:1' },
+      headerFooter: { oddFooter: '&LVUDO · &A&R&P / &N' },
+    });
+    ws.addRow(s.cols.map((c) => c.h));
     for (const r of s.rows) {
       ws.addRow(
         s.cols.map((c) => {
@@ -72,10 +181,10 @@ async function workbook(sheets: Sheet[]): Promise<Buffer> {
         const len = v instanceof Date ? 10 : typeof v === 'number' ? String(Math.round(v)).length + 4 : String(v ?? '').length;
         w = Math.max(w, len);
       });
-      col.width = Math.min(60, w + 2);
+      col.width = Math.max(11, Math.min(46, w + 3));
     });
     if (s.cols.length) ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: 1 + s.rows.length, column: s.cols.length } };
-    ws.views = [{ state: 'frozen', ySplit: 1 }];
+    styleSheet(ws, s, logo);
   }
   return Buffer.from(await wb.xlsx.writeBuffer());
 }
@@ -334,6 +443,8 @@ async function financeSheets(req: Request, u: User): Promise<Sheet[]> {
     {
       name: 'P&L',
       cols: [{ h: 'Рядок', k: 'line' }, { h: 'План / факт', k: 'kind' }, ...pnl.months.map((m) => ({ h: m, k: m, t: 'money' as Kind }))],
+      tone: (r) => (r.kind === 'план' ? 'plan' : r.kind === 'факт' ? 'fact' : 'section'),
+      hiCol: kyivToday().slice(0, 7),
       rows: [
         ...lines.flatMap((l) => [
           { line: l === 'income' ? 'Плановий дохід' : lineLabel(l), kind: 'план', ...Object.fromEntries(pnl.months.map((m) => [m, pnl.plan[m]?.[l]])) },
@@ -374,7 +485,7 @@ async function financeSheets(req: Request, u: User): Promise<Sheet[]> {
         { h: 'Сплачено за місяць', k: 'paid', t: 'money' },
         { h: 'Увімкнено', k: 'activeText' },
       ],
-      rows: fixed.rows.map((x) => ({ ...x, activeText: x.active ? 'так' : 'ні' })),
+      rows: fixed.rows.map((x) => ({ ...x, period: FIXED_PERIODS.find((p) => p[0] === x.period)?.[1] ?? x.period, activeText: x.active ? 'так' : 'ні' })),
     },
     {
       name: 'Статейник',
