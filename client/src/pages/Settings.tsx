@@ -190,6 +190,23 @@ function SettingsSections({ owner }: { owner: boolean }) {
   return (
     <>
       <div className="sec">
+        <h2>Компанія</h2>
+        <div className="grid">
+          <label className="f">
+            День народження компанії
+            <input
+              key={s.companyBirthday ?? ''}
+              type="date"
+              defaultValue={s.companyBirthday ?? ''}
+              onBlur={(e) => e.target.value !== (s.companyBirthday ?? '') && save.mutate({ companyBirthday: e.target.value || null })}
+              onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), (e.target as HTMLInputElement).blur())}
+            />
+          </label>
+        </div>
+        <div className="note">Показується в календарі щороку, разом із днями народження працівників (їх вносять у картці користувача нижче).</div>
+      </div>
+
+      <div className="sec">
         <h2>Ціни та оплати</h2>
         <div className="grid">
           <label className="f">

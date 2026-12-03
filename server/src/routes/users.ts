@@ -1,7 +1,7 @@
 import { Router } from 'express';
 import { z } from 'zod';
 import type pg from 'pg';
-import { LOGIN_RE, MSG, PASSWORD_MIN, ROLES, normalizeLogin, type Role } from '@vudo/shared';
+import { LOGIN_RE, MSG, PASSWORD_MIN, ROLES, fmtDate, normalizeLogin, type Role } from '@vudo/shared';
 import { pool, tx } from '../db.js';
 import { badRequest, notFound } from '../errors.js';
 import { hashPassword } from '../auth/password.js';
@@ -16,17 +16,24 @@ const login = z
   .transform(normalizeLogin)
   .refine((v) => LOGIN_RE.test(v), MSG.loginRule);
 const phone = z.string().trim().max(40).transform((v) => v || null);
+const birthday = z
+  .string()
+  .regex(/^(\d{4}-\d{2}-\d{2})?$/, 'Неправильна дата народження.')
+  .nullable()
+  .transform((v) => v || null)
+  .refine((v) => !v || (v >= '1900-01-01' && v <= new Date().toISOString().slice(0, 10)), 'Неправильна дата народження.');
 const roles = z
   .array(z.enum(ROLES))
   .min(1, MSG.rolesRequired)
   .transform((r) => ROLES.filter((x) => r.includes(x)));
 const password = z.string().min(PASSWORD_MIN, MSG.passwordRule).max(200);
 
-const createSchema = z.object({ name, login, phone: phone.optional(), password, roles });
+const createSchema = z.object({ name, login, phone: phone.optional(), birthday: birthday.optional(), password, roles });
 const updateSchema = z.object({
   name: name.optional(),
   login: login.optional(),
   phone: phone.optional(),
+  birthday: birthday.optional(),
   password: z.union([z.literal(''), password]).optional(),
   roles: roles.optional(),
   disabled: z.boolean().optional(),
@@ -59,9 +66,9 @@ usersRouter.post('/users', requireOffice, async (req, res) => {
   try {
     const created = await tx(async (c) => {
       const r = await c.query<{ id: number }>(
-        `INSERT INTO users (name, login, phone, password_hash, roles, created_by)
-         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id`,
-        [b.name, b.login, b.phone ?? null, hash, b.roles, author.id],
+        `INSERT INTO users (name, login, phone, birthday, password_hash, roles, created_by)
+         VALUES ($1, $2, $3, $4, $5, $6, $7) RETURNING id`,
+        [b.name, b.login, b.phone ?? null, b.birthday ?? null, hash, b.roles, author.id],
       );
       const id = r.rows[0]!.id;
       await writeLog(c, { userId: author.id, folder: 'other', text: `Новий користувач «${b.name}», ролі: ${b.roles.join(', ')}` });
@@ -96,6 +103,7 @@ usersRouter.patch('/users/:id', requireOffice, async (req, res) => {
         name: b.name ?? u.name,
         login: b.login ?? u.login,
         phone: b.phone !== undefined ? b.phone : u.phone,
+        birthday: b.birthday !== undefined ? b.birthday : u.birthday,
         roles: (b.roles ?? u.roles) as Role[],
         disabled: b.disabled ?? u.disabled,
       };
@@ -109,15 +117,16 @@ usersRouter.patch('/users/:id', requireOffice, async (req, res) => {
 
       await c.query(
         `UPDATE users SET name = $2, login = $3, phone = $4, roles = $5, disabled = $6,
-                password_hash = COALESCE($7, password_hash)
+                password_hash = COALESCE($7, password_hash), birthday = $8
           WHERE id = $1`,
-        [id, next.name, next.login, next.phone, next.roles, next.disabled, hash],
+        [id, next.name, next.login, next.phone, next.roles, next.disabled, hash, next.birthday],
       );
 
       const changes = [
         diffLine("ім'я", u.name, next.name),
         diffLine('логін', u.login, next.login),
         diffLine('телефон', u.phone, next.phone),
+        diffLine('день народження', u.birthday && fmtDate(u.birthday), next.birthday && fmtDate(next.birthday)),
         diffLine('ролі', u.roles.join(', '), next.roles.join(', ')),
         hash ? 'пароль змінено' : null,
       ].filter(Boolean);

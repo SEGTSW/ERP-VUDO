@@ -9,6 +9,7 @@ import { CAL_KINDS, isOffice, kyivToday } from '@vudo/shared';
 import { pool } from '../db.js';
 import { badRequest, forbidden, notFound } from '../errors.js';
 import { me, requireSection } from '../auth/middleware.js';
+import { getSettings } from '../settings.js';
 
 export const calendarRouter = Router();
 calendarRouter.use('/calendar', requireSection('calendar'));
@@ -68,9 +69,31 @@ calendarRouter.get('/calendar', async (req, res) => {
       ORDER BY k.date, o.num`,
     [q.from, q.to, who, office],
   );
-  const people = (await pool.query<{ id: number; name: string }>('SELECT id, name FROM users WHERE NOT disabled ORDER BY name')).rows;
-  res.json({ today: kyivToday(), events: events.rows, visits: visits.rows, people, user: who });
+  const people = (await pool.query<{ id: number; name: string; birthday: string | null }>('SELECT id, name, birthday FROM users WHERE NOT disabled ORDER BY name')).rows;
+  // Дні народження (працівників і компанії) — щороку; бачать усі
+  const company = (await getSettings(pool)).companyBirthday;
+  const birthdays = birthdaysIn(q.from, q.to, [
+    ...(company ? [{ name: 'VUDO', date: company, company: true }] : []),
+    ...people.filter((p) => p.birthday).map((p) => ({ name: p.name, date: p.birthday!, company: false })),
+  ]);
+  res.json({ today: kyivToday(), events: events.rows, visits: visits.rows, birthdays, people: people.map(({ id, name }) => ({ id, name })), user: who });
 });
+
+/** Річниці дат у межах [from, to]: { name, date (цього року), years }. 29.02 у невисокосний рік — 28.02. */
+function birthdaysIn(from: string, to: string, list: { name: string; date: string; company: boolean }[]) {
+  const out: { name: string; date: string; years: number; company: boolean }[] = [];
+  for (let y = Number(from.slice(0, 4)); y <= Number(to.slice(0, 4)); y++) {
+    const leap = (y % 4 === 0 && y % 100 !== 0) || y % 400 === 0;
+    for (const b of list) {
+      let md = b.date.slice(5);
+      if (md === '02-29' && !leap) md = '02-28';
+      const d = `${y}-${md}`;
+      const years = y - Number(b.date.slice(0, 4));
+      if (d >= from && d <= to && years >= 0) out.push({ name: b.name, date: d, years, company: b.company });
+    }
+  }
+  return out.sort((a, b) => a.date.localeCompare(b.date) || Number(b.company) - Number(a.company) || a.name.localeCompare(b.name, 'uk'));
+}
 
 async function load(id: number) {
   const r = await pool.query<EventRow>('SELECT id, created_by AS "createdBy", participants FROM calendar_events WHERE id = $1', [id]);

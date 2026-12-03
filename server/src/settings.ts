@@ -13,6 +13,7 @@ export const settingsSchema = z.object({
   opexPct: pct(),
   opexMode: z.enum(['auto', 'fixed']),
   mgrPct: pct().nullable(),
+  companyBirthday: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, 'Неправильна дата.').nullable(),
   norms: z.partialRecord(z.enum(STATUSES), z.number().int().min(1).max(365)),
 });
 

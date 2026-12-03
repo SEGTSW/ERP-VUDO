@@ -7,6 +7,7 @@ export interface User {
   login: string;
   roles: Role[];
   phone: string | null;
+  birthday: string | null;
   disabled: boolean;
   theme: 'light' | 'dark' | null;
   startSection: string | null;

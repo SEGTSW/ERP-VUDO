@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool } from '../src/db.js';
-import { loginAs, makeUser, resetDb } from './helpers.js';
+import { loginAs, logTexts, makeUser, resetDb } from './helpers.js';
 
 beforeEach(resetDb);
 afterAll(() => pool.end());
@@ -72,5 +72,32 @@ describe('календар', () => {
     expect((await m.get(`/api/calendar${range}`)).body.events[0].orderNum).toBeTruthy();
     expect((await (await loginAs('boss')).del(`/api/orders/${ord.body.id}`)).status).toBe(200);
     expect((await m.get(`/api/calendar${range}`)).body.events[0]).toMatchObject({ id: e.body.id, orderId: null });
+  });
+
+  it('дні народження: у користувача (створення і зміна) і компанії (налаштування) — у календарі щороку', async () => {
+    await makeUser('boss', ['Адмін'], { name: 'Власник' });
+    await makeUser('roman', ['Цех'], { name: 'Роман' });
+    const b = await loginAs('boss');
+    const u = await b.post('/api/users', { name: 'Олег', login: 'oleg', password: 'password1', roles: ['Монтажник'], birthday: '1990-12-07' });
+    expect(u.status).toBe(201);
+    expect(u.body.birthday).toBe('1990-12-07');
+    expect((await b.post('/api/users', { name: 'X', login: 'xxx', password: 'password1', roles: ['Цех'], birthday: '2990-01-01' })).status).toBe(400);
+    const roman = (await b.get('/api/users')).body.find((x: { login: string }) => x.login === 'roman');
+    expect(roman.birthday).toBeNull();
+    expect((await b.patch(`/api/users/${roman.id}`, { birthday: '1988-02-29' })).body.birthday).toBe('1988-02-29');
+    expect((await b.patch('/api/settings', { companyBirthday: '2015-12-01' })).body.companyBirthday).toBe('2015-12-01');
+    expect((await b.patch('/api/settings', { companyBirthday: 'abc' })).status).toBe(400);
+
+    const r = await loginAs('roman');
+    const dec = (await r.get('/api/calendar?from=2026-11-30&to=2026-12-31')).body.birthdays;
+    expect(dec).toEqual([
+      { name: 'VUDO', date: '2026-12-01', years: 11, company: true },
+      { name: 'Олег', date: '2026-12-07', years: 36, company: false },
+    ]);
+    // 29.02 у невисокосний рік — 28.02
+    expect((await r.get('/api/calendar?from=2027-02-01&to=2027-02-28')).body.birthdays.map((x: { name: string; date: string }) => `${x.name} ${x.date}`)).toEqual(['Роман 2027-02-28']);
+    // прибрати
+    expect((await b.patch(`/api/users/${roman.id}`, { birthday: '' })).body.birthday).toBeNull();
+    expect(await logTexts()).toEqual(expect.arrayContaining([expect.stringContaining('день народження: — → 29.02.1988'), 'День народження компанії: — → 01.12.2015']));
   });
 });

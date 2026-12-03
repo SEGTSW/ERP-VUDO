@@ -104,6 +104,8 @@ export interface Settings {
   opexMode: 'auto' | 'fixed';
   /** Ставка менеджерів, % від продажів (null — не задана) */
   mgrPct: number | null;
+  /** День народження компанії, РРРР-ММ-ДД (null — не задано) */
+  companyBirthday: string | null;
   /** Норма днів у статусі; відсутній ключ = без норми */
   norms: Partial<Record<MainStatus, number>>;
 }
@@ -115,6 +117,7 @@ export const DEFAULT_SETTINGS: Settings = {
   opexPct: 15,
   opexMode: 'auto',
   mgrPct: null,
+  companyBirthday: null,
   norms: DEFAULT_NORMS,
 };
 

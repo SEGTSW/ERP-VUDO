@@ -479,9 +479,10 @@ table.pnl thead th:first-child{left:0;z-index:3}
 .k-rem{background:var(--s-bad);color:var(--s-bad-fg)}
 .k-other{background:var(--sunk);color:var(--muted)}
 .k-visit{background:var(--s-field);color:var(--s-field-fg)}
+.k-bd{background:var(--s-done);color:var(--s-done-fg)}
 .cal-day{background:var(--surface);border:1px solid var(--line);border-radius:10px;padding:12px;display:flex;flex-direction:column;gap:8px;position:sticky;top:12px}
 .cal-item{border-radius:8px;padding:8px 10px;display:flex;flex-direction:column;gap:2px;color:var(--fg)}
-.cal-item.k-meet,.cal-item.k-plan,.cal-item.k-call,.cal-item.k-rem,.cal-item.k-other,.cal-item.k-visit{color:var(--fg)}
+.cal-item.k-meet,.cal-item.k-plan,.cal-item.k-call,.cal-item.k-rem,.cal-item.k-other,.cal-item.k-visit,.cal-item.k-bd{color:var(--fg)}
 .cal-item small{display:block}
 .cal-item.done .cal-title{text-decoration:line-through;opacity:.65}
 .cal-kind{font-size:11px;font-weight:600;text-transform:uppercase;letter-spacing:.03em;opacity:.75}

@@ -34,8 +34,16 @@ interface CalVisit {
   date: string;
 }
 
+interface CalBirthday {
+  name: string;
+  date: string;
+  years: number;
+  company: boolean;
+}
+
 interface CalData {
   today: string;
+  birthdays: CalBirthday[];
   events: CalEvent[];
   visits: CalVisit[];
   people: { id: number; name: string }[];
@@ -45,7 +53,7 @@ interface CalData {
 const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
 const WD = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Нд'];
 const WD_FULL = ['неділя', 'понеділок', 'вівторок', 'середа', 'четвер', "п'ятниця", 'субота'];
-const KIND_CLS: Record<string, string> = { Зустріч: 'k-meet', План: 'k-plan', Дзвінок: 'k-call', Нагадування: 'k-rem', Інше: 'k-other', Замір: 'k-visit', Монтаж: 'k-visit' };
+const KIND_CLS: Record<string, string> = { Зустріч: 'k-meet', План: 'k-plan', Дзвінок: 'k-call', Нагадування: 'k-rem', Інше: 'k-other', Замір: 'k-visit', Монтаж: 'k-visit', bd: 'k-bd' };
 
 const monthStart = (d: string) => `${d.slice(0, 8)}01`;
 const shiftMonth = (m: string, n: number) => {
@@ -87,6 +95,8 @@ export function Calendar() {
 
   const evOn = (day: string) => (d?.events ?? []).filter((e) => e.date === day);
   const viOn = (day: string) => (d?.visits ?? []).filter((v) => v.date === day);
+  const bdOn = (day: string) => (d?.birthdays ?? []).filter((b) => b.date === day);
+  const bdText = (b: CalBirthday) => (b.company ? `День народження компанії${b.years ? ` — ${b.years} р.` : ''}` : `День народження: ${b.name}`);
   const days = Array.from({ length: 42 }, (_, i) => addDays(gridFrom, i));
   const pick = (day: string) => {
     setSel(day);
@@ -94,6 +104,7 @@ export function Calendar() {
   };
   const selEv = evOn(sel);
   const selVi = viOn(sel);
+  const selBd = bdOn(sel);
   const canEdit = (e: CalEvent) => office || e.createdBy === user.id;
   const pname = (id: number) => d?.people.find((p) => p.id === id)?.name ?? '?';
 
@@ -140,6 +151,7 @@ export function Calendar() {
             const ev = evOn(day);
             const vi = viOn(day);
             const items = [
+              ...bdOn(day).map((b) => ({ k: `b${b.name}`, cls: KIND_CLS.bd, t: `🎂 ${b.company ? 'Компанія' : b.name}`, done: false })),
               ...vi.map((v) => ({ k: `v${v.orderId}${v.kind}`, cls: KIND_CLS[v.kind], t: `${v.kind} ${v.num}`, done: false })),
               ...ev.map((e) => ({ k: `e${e.id}`, cls: KIND_CLS[e.kind], t: `${e.timeFrom ? `${e.timeFrom} ` : ''}${e.title}`, done: e.done })),
             ];
@@ -169,7 +181,12 @@ export function Calendar() {
               + Подія
             </button>
           </div>
-          {!selEv.length && !selVi.length && <div className="empty">На цей день нічого немає.</div>}
+          {!selEv.length && !selVi.length && !selBd.length && <div className="empty">На цей день нічого немає.</div>}
+          {selBd.map((b) => (
+            <div key={b.name} className="cal-item k-bd">
+              <div>🎂 {bdText(b)}</div>
+            </div>
+          ))}
           {selVi.map((v) => (
             <div key={`${v.orderId}${v.kind}`} className="cal-item k-visit">
               <div>

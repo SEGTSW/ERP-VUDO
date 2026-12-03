@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { LOGIN_RE, MSG, PASSWORD_MIN, ROLES, ROLE_HINTS, normalizeLogin, type Role } from '@vudo/shared';
+import { LOGIN_RE, MSG, PASSWORD_MIN, ROLES, ROLE_HINTS, fmtDate, kyivToday, normalizeLogin, type Role } from '@vudo/shared';
 import { api, errorText } from '../api';
 import { useMe } from '../session';
 import type { User } from '../types';
@@ -50,9 +50,9 @@ export function UsersSection() {
                 <td>
                   {u.name}
                   {u.id === me.id && <small className="muted"> (це ви)</small>}
-                  {u.phone && (
+                  {(u.phone || u.birthday) && (
                     <small className="muted num" style={{ display: 'block' }}>
-                      {u.phone}
+                      {[u.phone, u.birthday && `🎂 ${fmtDate(u.birthday)}`].filter(Boolean).join(' · ')}
                     </small>
                   )}
                 </td>
@@ -80,6 +80,7 @@ function UserModal({ user, onClose }: { user: User | null; onClose: () => void }
   const [v, setV] = useState({
     name: user?.name ?? '',
     phone: user?.phone ?? '',
+    birthday: user?.birthday ?? '',
     login: user?.login ?? '',
     password: '',
     roles: (user?.roles ?? ['Менеджер']) as Role[],
@@ -95,7 +96,7 @@ function UserModal({ user, onClose }: { user: User | null; onClose: () => void }
 
   const save = useMutation({
     mutationFn: () => {
-      const body = { name: v.name, phone: v.phone, login: v.login, roles: v.roles, ...(v.password ? { password: v.password } : {}) };
+      const body = { name: v.name, phone: v.phone, birthday: v.birthday || null, login: v.login, roles: v.roles, ...(v.password ? { password: v.password } : {}) };
       return user ? api.patch<User>(`/users/${user.id}`, body) : api.post<User>('/users', body);
     },
     onSuccess: (u) => done(user ? 'Збережено' : `Користувача створено. Логін: ${u.login}`),
@@ -137,6 +138,10 @@ function UserModal({ user, onClose }: { user: User | null; onClose: () => void }
         <label className="f">
           Телефон
           <input inputMode="tel" value={v.phone} onChange={(e) => setV({ ...v, phone: e.target.value })} />
+        </label>
+        <label className="f">
+          День народження
+          <input type="date" value={v.birthday} max={kyivToday()} onChange={(e) => setV({ ...v, birthday: e.target.value })} />
         </label>
         <label className="f">
           Логін *

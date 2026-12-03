@@ -8,13 +8,14 @@ export interface User {
   login: string;
   roles: Role[];
   phone: string | null;
+  birthday: string | null;
   disabled: boolean;
   theme: 'light' | 'dark' | null;
   startSection: string | null;
   ordersRows: number | null;
 }
 
-export const USER_COLS = `u.id, u.name, u.login, u.roles, u.phone, u.disabled, u.theme,
+export const USER_COLS = `u.id, u.name, u.login, u.roles, u.phone, u.birthday, u.disabled, u.theme,
   u.start_section AS "startSection", u.orders_rows AS "ordersRows"`;
 
 export async function getUser(db: Db, id: number): Promise<User | null> {

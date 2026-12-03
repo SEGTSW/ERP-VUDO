@@ -1,5 +1,5 @@
 import { Router } from 'express';
-import { isOwner, STATUSES, type Settings } from '@vudo/shared';
+import { fmtDate, isOwner, STATUSES, type Settings } from '@vudo/shared';
 import { pool, tx } from '../db.js';
 import { forbidden } from '../errors.js';
 import { me, requireOffice } from '../auth/middleware.js';
@@ -51,6 +51,11 @@ settingsRouter.patch('/settings', async (req, res) => {
       fin(`Режим постійних витрат: ${m(cur.opexMode)} → ${m(next.opexMode)}`, 'report');
     }
     if (next.mgrPct !== cur.mgrPct) fin(`Ставка менеджерів: ${pctStr(cur.mgrPct)} → ${pctStr(next.mgrPct)}`, 'report');
+
+    if (next.companyBirthday !== cur.companyBirthday) {
+      const d = (v: string | null) => (v ? fmtDate(v) : '—');
+      logs.push({ folder: 'other', text: `День народження компанії: ${d(cur.companyBirthday)} → ${d(next.companyBirthday)}` });
+    }
 
     const normChanges = STATUSES.filter((st) => (cur.norms[st] ?? null) !== (next.norms[st] ?? null)).map(
       (st) => `«${st}»: ${lv(cur.norms[st])} → ${lv(next.norms[st])}`,
