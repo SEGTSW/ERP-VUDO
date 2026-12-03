@@ -236,6 +236,15 @@ describe('постійні витрати (10.7, формула 13)', () => {
     await a.patch(`/api/finance/fixed/${tool.id}`, { active: false });
     f = (await a.get('/api/finance/fixed')).body;
     expect(f.total).toBe(before - 3000);
+    // видалення: пункт зникає, сплата в обліку лишається
+    const cntOps = async () => Number((await (await import('../src/db.js')).pool.query('SELECT count(*) FROM cash_ops')).rows[0].count);
+    const ops = await cntOps();
+    expect((await a.del(`/api/finance/fixed/${rent.id}`)).status).toBe(200);
+    f = (await a.get('/api/finance/fixed')).body;
+    expect(f.rows.find((x: { id: number }) => x.id === rent.id)).toBeUndefined();
+    expect(f.total).toBe(before - 3000 - 18000);
+    expect(await cntOps()).toBe(ops);
+    expect((await a.del(`/api/finance/fixed/${rent.id}`)).status).toBe(404);
     // авто-частка: постійні на місяць / план доходу поточного місяця
     await a.agent.put('/api/finance/pnl/plan').set('X-VUDO', '1').send({ month: today.slice(0, 7), line: 'income', amount: f.total * 4 });
     f = (await a.get('/api/finance/fixed')).body;

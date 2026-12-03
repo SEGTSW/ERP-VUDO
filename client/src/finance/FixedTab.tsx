@@ -52,6 +52,11 @@ export function FixedTab() {
       refresh();
     },
   });
+  const remove = useMutation({
+    mutationFn: (id: number) => api.del(`/finance/fixed/${id}`),
+    onSuccess: () => (refresh(), toast('Видалено')),
+    onError: (e) => toast(errorText(e), true),
+  });
   const mode = useMutation({
     mutationFn: (m: string) => api.patch('/settings', { opexMode: m }),
     onSuccess: () => (refresh(), toast('Збережено')),
@@ -193,9 +198,9 @@ export function FixedTab() {
                   )}
                 </td>
                 <td>
-                  <button type="button" className="mini" onClick={() => patch.mutate({ id: x.id, body: { active: !x.active } })}>
-                    {x.active ? 'Вимк.' : 'Увімк.'}
-                  </button>
+                  <ConfirmButton className="mini" confirmText="Видалити?" disabled={remove.isPending} onConfirm={() => remove.mutate(x.id)}>
+                    Видалити
+                  </ConfirmButton>
                 </td>
               </tr>
             ))}

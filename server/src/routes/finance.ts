@@ -647,6 +647,22 @@ financeRouter.patch('/finance/fixed/:id', async (req, res) => {
   res.json({ ok: true });
 });
 
+/** Видалення пункту. Сплати в обліку лишаються, лише втрачають посилання на пункт. */
+financeRouter.delete('/finance/fixed/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  const u = me(req);
+  await tx(async (c) => {
+    const r = await c.query<{ name: string; amount: number; period: string }>('SELECT name, amount, period FROM fixed_costs WHERE id = $1 FOR UPDATE', [id]);
+    const x = r.rows[0];
+    if (!x) throw notFound('Пункт не знайдено.');
+    await c.query('UPDATE cash_ops SET fixed_id = NULL WHERE fixed_id = $1', [id]);
+    await c.query('DELETE FROM fixed_costs WHERE id = $1', [id]);
+    const pl = FIXED_PERIODS.find((q) => q[0] === x.period)?.[1] ?? x.period;
+    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `Постійні витрати: видалено «${x.name}», ${money(x.amount)} (${pl})` });
+  });
+  res.json({ ok: true });
+});
+
 /** «Перенести в план P&L на 12 міс.»: суми на місяць за рядками P&L від поточного місяця (перезаписує ці рядки плану). */
 financeRouter.post('/finance/fixed/to-plan', async (req, res) => {
   const u = me(req);
