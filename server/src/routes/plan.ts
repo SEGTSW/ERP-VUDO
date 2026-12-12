@@ -1,4 +1,4 @@
-/** 8. Планування: етапи активних замовлень з розрахованими датами, вікно етапу, «Мій день». Сум тут немає. */
+/** Етапи замовлень (вкладка «План» у картці), вікно етапу, «Мій день». Сам розділ «Планування» — routes/planRows.ts. */
 import { Router } from 'express';
 import { z } from 'zod';
 import { addDays, daysBetween, fmtDate, isOffice, kyivToday, money, type Role } from '@vudo/shared';
@@ -12,33 +12,6 @@ import { getSettings } from '../settings.js';
 import { checkPerson } from '../orders/people.js';
 
 export const planRouter = Router();
-
-/** Етапи всіх активних замовлень (не архів, не Відмова) з датами за ланцюжком. */
-planRouter.get('/plan', requireSection('plan'), async (_req, res) => {
-  const orders = await fetchOrders(pool, `NOT o.archived AND o.status <> 'Відмова'`);
-  const roles = await pool.query<{ id: number; roles: Role[] }>('SELECT id, roles FROM users');
-  const rolesOf = new Map(roles.rows.map((u) => [u.id, u.roles]));
-  const tasks = orders.flatMap((o) => {
-    const sch = taskSchedule(o);
-    return o.tasks.map((t) => ({
-      ...t,
-      team: stageTeam(o, t.stage),
-      address: o.address,
-      itemNames: o.items.map((i) => i.name),
-      assigneeRoles: t.assigneeId ? (rolesOf.get(t.assigneeId) ?? []) : [],
-      orderNum: o.num,
-      orderStatus: o.status,
-      clientName: o.client.name,
-      installDate: o.installDate,
-      sched: sch.get(t.id)!,
-    }));
-  });
-  res.json({
-    today: kyivToday(),
-    tasks,
-    orders: orders.filter((o) => o.tasks.length).map((o) => ({ id: o.id, num: o.num, clientName: o.client.name })),
-  });
-});
 
 async function taskWithOrder(id: number): Promise<{ t: TaskRow; o: OrderAgg }> {
   const r = await pool.query<{ order_id: number }>('SELECT order_id FROM plan_tasks WHERE id = $1', [id]);

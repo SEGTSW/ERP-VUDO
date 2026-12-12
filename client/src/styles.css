@@ -491,3 +491,33 @@ table.pnl thead th:first-child{left:0;z-index:3}
 .cal-people legend{font-size:12px;color:var(--muted);padding:0 4px}
 @media (max-width:1050px){.cal-wrap{grid-template-columns:minmax(0,1fr)}.cal-day{position:static}}
 @media (max-width:760px){.cal-d{min-height:56px}.cal-e{font-size:0;height:6px;padding:0}.cal-more{display:none}}
+
+/* Планування — календар обʼєктів */
+table.tplan{min-width:1700px;border-collapse:separate;border-spacing:0}
+table.tplan thead th{position:sticky;top:0;z-index:2;background:var(--sunk);white-space:nowrap}
+table.tplan td{padding:3px 5px;font-size:13px;vertical-align:middle;border-bottom:1px dashed var(--line);border-right:1px dashed var(--line)}
+table.tplan thead th{border-right:1px dashed var(--line)}
+table.tplan td:last-child,table.tplan thead th:last-child{border-right:0}
+table.tplan tbody tr{cursor:default}table.tplan tbody tr:hover td{background:none}
+table.tplan tr.alt td{background:color-mix(in srgb,var(--accent-soft) 30%,transparent)}
+table.tplan tr.alt:hover td{background:color-mix(in srgb,var(--accent-soft) 30%,transparent)}
+table.tplan tr.same td:nth-child(-n+3){color:var(--muted)}
+table.tplan td.num{text-align:right;font-family:var(--f-num);white-space:nowrap}
+table.tplan td.obj{min-width:240px}table.tplan td.its{min-width:200px}table.tplan td.nt{min-width:160px}
+table.tplan input,table.tplan select{width:100%;padding:4px 6px;font-size:13px}
+table.tplan input[type=date]{min-width:128px}
+table.tplan td.pl-soon{background:#fff3b0 !important;color:#6b5400;font-weight:600;text-align:right;font-family:var(--f-num)}
+table.tplan td.pl-done{color:var(--g);text-align:center;font-weight:600}
+table.tplan td.act{white-space:nowrap}table.tplan td.act .btn{margin-left:3px}
+table.tplan tr.secrow th{background:var(--bg);text-align:left;font-size:12px;text-transform:uppercase;letter-spacing:.06em;color:var(--muted);padding:12px 8px 6px}
+table.tplan tr.secrow.cur th{color:var(--accent)}
+table.tplan tr.secrow .lnk{margin-left:14px;text-transform:none;letter-spacing:0;font-weight:500}
+table.tplan .lnk{background:none;border:0;color:var(--accent);cursor:pointer;padding:2px 0;font-size:12px;white-space:nowrap}
+table.tplan-m{min-width:600px}table.tplan-m td.num{text-align:right;font-family:var(--f-num)}
+table.tplan-m tbody tr{cursor:default}table.tplan-m tr.cur td{background:color-mix(in srgb,var(--accent-soft) 45%,transparent)}
+table.tplan-m tr.tot td{font-weight:700;border-top:2px solid var(--line)}
+/* P&L — свої статті */
+table.pnl tr.own th{color:var(--accent)}
+table.pnl .ownctl{display:inline-flex;gap:6px;margin-left:6px}
+table.pnl .ownctl .lnk{background:none;border:0;color:var(--muted);cursor:pointer;padding:0 2px;font-size:12px}
+table.pnl .ownctl .lnk:hover{color:var(--accent)}

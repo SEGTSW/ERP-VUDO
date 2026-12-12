@@ -26,7 +26,7 @@ npm run create-admin          # перший акаунт власника (па
 npm run dev                   # API :3000 + інтерфейс http://localhost:5173
 ```
 
-## Перевірки
+## Перевірки 
 
 ```bash
 npm test          # автотести формул (shared) і API з реальною тестовою БД (server)

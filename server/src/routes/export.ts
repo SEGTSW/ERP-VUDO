@@ -12,7 +12,7 @@ import { HttpError, badRequest, forbidden } from '../errors.js';
 import { me } from '../auth/middleware.js';
 import { writeLog } from '../audit.js';
 import { pool } from '../db.js';
-import { ACCOUNTS, FIXED_PERIODS, FUTURE_CLOSED_LABEL, orderCostShown } from '@vudo/shared';
+import { ACCOUNTS, FIXED_PERIODS, FUTURE_CLOSED_LABEL, orderCostShown, planMonths, planStats, planYears, type PlanRowLite, type CustomLine } from '@vudo/shared';
 import type { User } from '../users.js';
 import { LOGO_PNG_BASE64 } from '../export/logo.js';
 
@@ -237,6 +237,7 @@ async function ordersSheets(req: Request, u: User): Promise<Sheet[]> {
       installers: (c.installerIds as number[]).map(nm).join(', '),
       measureDate: c.measureDate,
       installDate: c.installDate,
+      kitDate: c.kitDate,
       readyDate: c.readyDate,
       contractDate: c.contractDate,
       price: sums.price,
@@ -264,6 +265,7 @@ async function ordersSheets(req: Request, u: User): Promise<Sheet[]> {
     { h: 'Монтажники', k: 'installers' },
     { h: 'Дата заміру', k: 'measureDate', t: 'date' },
     { h: 'Монтаж', k: 'installDate', t: 'date' },
+    { h: 'Комплектування', k: 'kitDate', t: 'date' },
     { h: 'Готовність', k: 'readyDate', t: 'date' },
     { h: 'Дата договору', k: 'contractDate', t: 'date' },
     { h: 'Ціна', k: 'price', t: 'money' },
@@ -413,7 +415,7 @@ async function financeSheets(req: Request, u: User): Promise<Sheet[]> {
 
   const cash = await internal<{ rows: Row[] }>(req, '/finance/cash?month=');
   const year = Number(kyivToday().slice(0, 4));
-  const pnl = await internal<{ months: string[]; fact: Record<string, Row>; plan: Record<string, Row>; future: Record<string, { paid: number; unpaid: number }>; futureClosed: Record<string, number> }>(req, `/finance/pnl?year=${year}`);
+  const pnl = await internal<{ months: string[]; fact: Record<string, Row>; plan: Record<string, Row>; future: Record<string, { paid: number; unpaid: number }>; futureClosed: Record<string, number>; custom: CustomLine[] }>(req, `/finance/pnl?year=${year}`);
   const des = await internal<{ rows: Row[] }>(req, '/money/designers');
   const fixed = await internal<{ rows: Row[] }>(req, '/finance/fixed');
   const arts = await internal<Row[]>(req, '/finance/articles');
@@ -450,6 +452,11 @@ async function financeSheets(req: Request, u: User): Promise<Sheet[]> {
           { line: l === 'income' ? 'Плановий дохід' : lineLabel(l), kind: 'план', ...Object.fromEntries(pnl.months.map((m) => [m, pnl.plan[m]?.[l]])) },
           { line: lineLabel(l), kind: 'факт', ...Object.fromEntries(pnl.months.map((m) => [m, l === 'orderCost' ? orderCostShown(pnl.fact[m]?.[l] as number | undefined, pnl.futureClosed[m]) : pnl.fact[m]?.[l]])) },
           ...(l === 'orderCost' ? [{ line: FUTURE_CLOSED_LABEL, kind: 'факт', ...Object.fromEntries(pnl.months.map((m) => [m, pnl.futureClosed[m] ? -pnl.futureClosed[m]! : null])) }] : []),
+        ]),
+        // свої статті — як стандартні: план без знака, факт зі знаком
+        ...pnl.custom.flatMap((c) => [
+          { line: c.name, kind: 'план', ...Object.fromEntries(pnl.months.map((m) => [m, pnl.plan[m]?.[c.key]])) },
+          { line: c.name, kind: 'факт', ...Object.fromEntries(pnl.months.map((m) => [m, pnl.fact[m]?.[c.key]])) },
         ]),
         { line: 'Майбутні витрати', kind: 'усього за місяць', ...Object.fromEntries(pnl.months.map((m) => [m, pnl.future[m]!.paid + pnl.future[m]!.unpaid])) },
         { line: 'Майбутні витрати', kind: 'сплачено', ...Object.fromEntries(pnl.months.map((m) => [m, pnl.future[m]!.paid])) },
@@ -583,31 +590,50 @@ async function primarySheets(req: Request): Promise<Sheet[]> {
 }
 
 async function planSheets(req: Request): Promise<Sheet[]> {
-  const p = await internal<{ tasks: Row[] }>(req, '/plan');
+  const p = await internal<{ rows: Row[] }>(req, '/plan');
+  const groups = planMonths(p.rows as unknown as PlanRowLite[]);
+  const rows: Row[] = [];
+  for (const g of groups) {
+    rows.push({ object: g.label, section: true });
+    for (const r of g.rows) rows.push({ ...r, num: r.objNum });
+  }
   return [
     {
-      name: 'Планування',
+      name: 'Обʼєкти',
       cols: [
+        { h: '№ обʼєкта', k: 'num', t: 'int' },
+        { h: 'Обʼєкт / адреса', k: 'object' },
+        { h: 'Замовник', k: 'client' },
+        { h: 'Вироби', k: 'items' },
+        { h: 'Дата заміру', k: 'measureDate', t: 'date' },
+        { h: 'Конструктор', k: 'constructorName' },
+        { h: 'Дата конструктиву', k: 'constructiveDate', t: 'date' },
+        { h: 'Дата комплектування', k: 'kitDate', t: 'date' },
+        { h: 'Дата монтажу', k: 'installDate', t: 'date' },
         { h: 'Замовлення', k: 'orderNum' },
-        { h: 'Клієнт', k: 'clientName' },
-        { h: 'Адреса', k: 'address' },
-        { h: 'Етап', k: 'stage' },
-        { h: 'Відповідальний', k: 'assigneeName' },
-        { h: 'Початок', k: 'start', t: 'date' },
-        { h: 'Кінець', k: 'last', t: 'date' },
-        { h: 'Днів', k: 'days', t: 'int' },
-        { h: 'Виконано, %', k: 'progress', t: 'int' },
-        { h: 'Стан', k: 'state' },
+        { h: 'Примітка', k: 'note' },
       ],
-      rows: p.tasks.map((t) => {
-        const s = t.sched as Row;
-        return {
-          ...t,
-          start: s.planned ? s.start : null,
-          last: s.last,
-          state: s.done ? 'виконано' : s.late ? `прострочено на ${s.lateBy} дн.` : s.planned ? 'за планом' : 'дні не вказано',
-        };
-      }),
+      rows,
+      tone: (r) => (r.section ? 'section' : undefined),
+    },
+    {
+      name: 'По місяцях',
+      cols: [
+        { h: 'Місяць', k: 'label' },
+        { h: 'Нових обʼєктів', k: 'newObjects', t: 'int' },
+        { h: 'Замірів', k: 'measure', t: 'int' },
+        { h: 'Конструктивів', k: 'constructive', t: 'int' },
+        { h: 'Комплектувань', k: 'kit', t: 'int' },
+        { h: 'Монтажів', k: 'install', t: 'int' },
+      ],
+      rows: (() => {
+        const list = p.rows as unknown as PlanRowLite[];
+        const years = planYears(list);
+        return (years.length ? years : [Number(kyivToday().slice(0, 4))]).flatMap((y) =>
+          planStats(list, y).map((x) => ({ ...x, label: x.label === 'Разом за рік' ? `Разом за ${y}` : `${x.label} ${y}` })),
+        );
+      })(),
+      tone: (r) => (String(r.label).startsWith('Разом') ? 'fact' : undefined),
     },
   ];
 }

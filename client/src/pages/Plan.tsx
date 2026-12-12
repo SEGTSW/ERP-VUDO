@@ -1,357 +1,364 @@
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { useSearchParams } from 'react-router';
-import { useQuery } from '@tanstack/react-query';
-import { PLAN_STAGES, addDays, daysBetween, fmtDate, initials } from '@vudo/shared';
-import { api } from '../api';
-import { useMe } from '../session';
-import type { PlanData, PlanTaskFull } from '../types';
-import { useDrawer, usePeople } from '../orders/hooks';
-import { TaskModal } from '../plan/TaskModal';
+import { useMemo, useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { daysBetween, fmtDate, monthLabel, planMonths, planStats, planYears, type PlanRowLite } from '@vudo/shared';
+import { api, errorText } from '../api';
+import { useDrawer } from '../orders/hooks';
+import { useToast } from '../ui/toast';
 import { XlButton } from '../ui/bits';
 
-/** Шкала: 28 днів назад і 70 вперед, клітинка — 28 px. */
-const PAST = 28;
-const NDAYS = 98;
-const DW = 28;
-const MONTHS = ['Січень', 'Лютий', 'Березень', 'Квітень', 'Травень', 'Червень', 'Липень', 'Серпень', 'Вересень', 'Жовтень', 'Листопад', 'Грудень'];
+interface PlanRow extends PlanRowLite {
+  client: string;
+  items: string;
+  constructorId: number | null;
+  constructorName: string | null;
+  orderNum: string | null;
+  orderStatus?: string;
+  /** Рядок замовлення: обʼєкт, вироби, конструктор і дати — із замовлення */
+  fromOrder: boolean;
+  note: string;
+}
 
-const dword = (n: number) => {
-  const a = n % 10;
-  const b = n % 100;
-  return a === 1 && b !== 11 ? 'день' : a >= 2 && a <= 4 && (b < 10 || b >= 20) ? 'дні' : 'днів';
-};
-const ddmm = (d: string | null) => (d ? fmtDate(d).slice(0, 5) : '—');
+interface PlanRowsData {
+  today: string;
+  rows: PlanRow[];
+  constructors: { id: number; name: string }[];
+  canEdit: boolean;
+}
 
-/** 8. Планування — діаграма Ганта. */
+type Patch = Partial<Omit<PlanRow, 'id' | 'constructorName' | 'orderNum' | 'orderId' | 'orderStatus' | 'fromOrder'>>;
+
+const DATES = [
+  ['measureDate', 'Дата заміру'],
+  ['constructiveDate', 'Дата конструктиву'],
+  ['kitDate', 'Дата комплектування'],
+  ['installDate', 'Дата монтажу'],
+] as const;
+
+/** Місяці для ручного вибору розділу: рік назад і рік уперед від сьогодні. */
+function monthOptions(today: string): string[] {
+  const y = Number(today.slice(0, 4));
+  const m = Number(today.slice(5, 7));
+  const out: string[] = [];
+  for (let k = -12; k <= 12; k++) {
+    const d = new Date(Date.UTC(y, m - 1 + k, 1));
+    out.push(`${d.getUTCFullYear()}-${String(d.getUTCMonth() + 1).padStart(2, '0')}`);
+  }
+  return out;
+}
+
+/** 8. Планування — календар обʼєктів: рядок = виріб або група виробів обʼєкта, дати етапів, розділи по місяцях. */
 export function Plan() {
-  const { user } = useMe();
+  const qc = useQueryClient();
+  const toast = useToast();
   const { openOrder } = useDrawer();
-  const people = usePeople().data ?? [];
-  const [params, setParams] = useSearchParams();
-  const q = useQuery({ queryKey: ['plan'], queryFn: () => api.get<PlanData>('/plan'), refetchInterval: 60_000 });
-  const [group, setGroup] = useState<'item' | 'person'>('item');
+  const q = useQuery({ queryKey: ['plan'], queryFn: () => api.get<PlanRowsData>('/plan'), refetchInterval: 60_000 });
+  const [tab, setTab] = useState<'rows' | 'months'>('rows');
+  const [search, setSearch] = useState('');
   const [who, setWho] = useState('');
-  const [stage, setStage] = useState('');
-  const [showDone, setShowDone] = useState(false);
-  const [showUnpl, setShowUnpl] = useState(false);
-  const [open, setOpen] = useState<PlanTaskFull | null>(null);
-  const orderFilter = params.get('pOrder') ?? '';
-  const scroller = useRef<HTMLDivElement>(null);
+  const [hidePast, setHidePast] = useState(false);
+  const [year, setYear] = useState<number | null>(null);
 
-  const data = q.data;
-  const today = data?.today ?? '';
-  const r0 = today ? addDays(today, -PAST) : '';
-  const all = data?.tasks ?? [];
-  const byId = useMemo(() => new Map(all.map((t) => [t.id, t])), [all]);
+  const refresh = () => void qc.invalidateQueries({ queryKey: ['plan'] });
+  const onError = (e: unknown) => {
+    toast(errorText(e), true);
+    refresh();
+  };
+  const add = useMutation({ mutationFn: (b: Patch) => api.post('/plan/rows', b), onSuccess: refresh, onError });
+  const patch = useMutation({ mutationFn: (v: { id: number; b: Patch }) => api.patch(`/plan/rows/${v.id}`, v.b), onSuccess: refresh, onError });
+  const remove = useMutation({ mutationFn: (id: number) => api.del(`/plan/rows/${id}`), onSuccess: () => (refresh(), toast('Рядок видалено')), onError });
 
-  const filtered = all.filter(
-    (t) =>
-      (!who || String(t.assigneeId) === who) &&
-      (!orderFilter || String(t.orderId) === orderFilter) &&
-      (!stage || t.stage === stage) &&
-      // Усі етапи (і виконані) видно, доки замовлення не здано; здані — лише з галочкою
-      (showDone || t.orderStatus !== 'Закрито'),
-  );
-  const planned = filtered.filter((t) => t.sched.planned);
-  const unplanned = filtered.filter((t) => !t.sched.planned && t.progress < 100);
-  // Замір сюди не потрапляє: його дату ставить менеджер
-  // Адмін бачить нагадування про всі незаплановані етапи всіх замовлень, решта — лише про свої
-  const admin = user.roles.includes('Адмін');
-  const mineUnpl = all.filter(
-    (t) =>
-      (admin || t.assigneeId === user.id || t.team.includes(user.id)) &&
-      t.stage !== 'Замір' && !t.sched.planned && t.progress < 100 && t.orderStatus !== 'Закрито',
-  );
-
-  // Групи: за виробами (за замовчуванням) або за відповідальними
+  const d = q.data;
+  const rows = d?.rows ?? [];
+  const today = d?.today ?? '';
+  const curMonth = today.slice(0, 7);
+  const objects = useMemo(() => [...new Set(rows.map((r) => r.object.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'uk')), [rows]);
+  const clients = useMemo(() => [...new Set(rows.map((r) => r.client.trim()).filter(Boolean))].sort((a, b) => a.localeCompare(b, 'uk')), [rows]);
+  // № обʼєкта рахується по всіх рядках, а фільтр лише ховає зайве
   const groups = useMemo(() => {
-    const m = new Map<number, PlanTaskFull[]>();
-    for (const t of [...planned].sort((a, b) => a.sched.start.localeCompare(b.sched.start) || a.idx - b.idx)) {
-      const k = group === 'person' ? (t.assigneeId ?? 0) : t.orderId;
-      m.set(k, [...(m.get(k) ?? []), t]);
-    }
-    const g = [...m.entries()].map(([k, rows]) => ({ k, rows }));
-    if (group === 'person') g.sort((a, b) => (a.rows[0]!.assigneeName ?? '').localeCompare(b.rows[0]!.assigneeName ?? '', 'uk'));
-    else {
-      g.sort((a, b) => a.rows[0]!.orderNum.localeCompare(b.rows[0]!.orderNum));
-      for (const x of g) x.rows.sort((a, b) => a.idx - b.idx);
-    }
-    return g;
-  }, [planned, group]);
-
-  // При відкритті шкала прокручена до сьогодні
-  useLayoutEffect(() => {
-    if (scroller.current && data) scroller.current.scrollLeft = Math.max(0, (PAST - 4) * DW);
-  }, [!!data]);
+    const s = search.trim().toLocaleLowerCase('uk');
+    return planMonths(rows)
+      .filter((g) => !hidePast || g.month === null || g.month >= curMonth)
+      .map((g) => ({
+        ...g,
+        rows: g.rows.filter(
+          (r) =>
+            (!who || String(r.constructorId ?? '') === who) &&
+            (!s || [r.object, r.client, r.items, r.orderNum ?? '', r.note].some((x) => x.toLocaleLowerCase('uk').includes(s))),
+        ),
+      }))
+      .filter((g) => g.rows.length || (!search && !who));
+  }, [rows, search, who, hidePast, curMonth]);
 
   if (q.isPending) return <div className="empty">Завантаження…</div>;
-  if (q.isError) return <div className="warnbox">Не вдалося завантажити план. Оновіть сторінку.</div>;
+  if (q.isError || !d) return <div className="warnbox">Не вдалося завантажити планування. Оновіть сторінку.</div>;
+  const edit = d.canEdit;
+  const months = monthOptions(today);
+  const years = planYears(rows);
+  const yr = year ?? Number(today.slice(0, 4));
+  const yearOpts = [...new Set([...years, Number(today.slice(0, 4))])].sort();
+  const stats = planStats(rows, yr);
 
-  const W = `calc(var(--lw) + ${NDAYS * DW}px)`;
-  const idx = (d: string) => daysBetween(r0, d);
-
-  // Шкала: місяці, числа, вихідні, лінії днів, «сьогодні»
-  const mons: React.ReactNode[] = [];
-  const days: React.ReactNode[] = [];
-  const overlay: React.ReactNode[] = [];
-  let lastM = '';
-  for (let i = 0; i < NDAYS; i++) {
-    const d = addDays(r0, i);
-    const dt = new Date(`${d}T12:00:00Z`);
-    const we = dt.getUTCDay() === 0 || dt.getUTCDay() === 6;
-    if (d.slice(0, 7) !== lastM) {
-      lastM = d.slice(0, 7);
-      mons.push(
-        <span key={`m${i}`} className="g-mon" style={{ left: i * DW }}>
-          {MONTHS[dt.getUTCMonth()]} {dt.getUTCFullYear()}
-        </span>,
-      );
-    }
-    days.push(
-      <span key={`d${i}`} className={`g-d ${we ? 'we' : ''} ${d === today ? 'td' : ''}`} style={{ left: i * DW }}>
-        {dt.getUTCDate()}
-      </span>,
+  const save = (r: PlanRow, b: Patch) => patch.mutate({ id: r.id, b });
+  // у рядку замовлення змінюються лише примітка і місяць — решта із замовлення
+  const can = (r: PlanRow, k: string) => edit && (!r.fromOrder || k === 'note');
+  const text = (r: PlanRow, k: 'object' | 'client' | 'items' | 'note', list?: string) =>
+    can(r, k) ? (
+      <input
+        key={`${r.id}-${r[k]}`}
+        defaultValue={r[k]}
+        list={list}
+        aria-label={k}
+        onBlur={(e) => e.target.value.trim() !== r[k] && save(r, { [k]: e.target.value.trim() })}
+        onKeyDown={(e) => e.key === 'Enter' && (e.target as HTMLInputElement).blur()}
+      />
+    ) : (
+      r[k]
     );
-    if (we) overlay.push(<div key={`w${i}`} className="g-ov" style={{ left: `calc(var(--lw) + ${i * DW}px)` }} />);
-    overlay.push(<div key={`l${i}`} className={`g-vl ${dt.getUTCDate() === 1 ? 'm1' : ''}`} style={{ left: `calc(var(--lw) + ${i * DW + DW / 2}px)` }} />);
-  }
-  overlay.push(<div key="today" className="g-today" style={{ left: `calc(var(--lw) + ${PAST * DW + DW / 2 - 1}px)` }} />);
-
-  const bar = (t: PlanTaskFull) => {
-    const r = t.sched;
-    const a = Math.max(0, idx(r.start));
-    const endI = Math.min(NDAYS, idx(r.late ? addDays(today, 1) : r.end!));
-    if (endI <= 0 || a >= NDAYS) return null;
-    const w = Math.max(1, endI - a) * DW - 4;
-    const pw = Math.min(100, (((t.days ?? 0) * DW * (t.progress / 100)) / w) * 100);
-    const tip = `№${t.orderNum} · ${t.clientName} · ${t.stage}\n${t.assigneeName ?? '—'}\n${fmtDate(r.start)} – ${fmtDate(r.last)}, ${t.days} дн., виконано ${t.progress}%${r.late ? `\nПрострочено на ${r.lateBy} дн.` : ''}`;
-    return (
-      <button type="button" className={`gb ${r.done ? 'done' : r.late ? 'late' : ''}`} style={{ left: a * DW + 2, width: w }} title={tip} aria-label={tip} onClick={() => setOpen(t)}>
-        <i style={{ width: `${r.done ? 100 : pw}%` }} />
-      </button>
+  const date = (r: PlanRow, k: (typeof DATES)[number][0], label: string) =>
+    can(r, k) ? (
+      <input
+        type="date"
+        key={`${r.id}-${r[k]}`}
+        defaultValue={r[k] ?? ''}
+        aria-label={label}
+        onBlur={(e) => (e.target.value || null) !== r[k] && save(r, { [k]: e.target.value || null })}
+      />
+    ) : r[k] ? (
+      fmtDate(r[k]!)
+    ) : (
+      ''
     );
+
+  const untilInstall = (r: PlanRow) => {
+    if (!r.installDate) return <td />;
+    const n = daysBetween(today, r.installDate);
+    if (n < 0) return <td className="pl-done" title="Дата монтажу минула">✓</td>;
+    return <td className={n <= 7 ? 'pl-soon' : 'num'}>{n}</td>;
   };
 
-  const cls = (t: PlanTaskFull) => (t.sched.done ? 'st-done' : t.sched.late ? 'st-late' : 'st-ok');
-
-  const itemHead = (rows: PlanTaskFull[]) => {
-    const f = rows[0]!;
-    const miss = all.filter((t) => t.orderId === f.orderId && !t.sched.planned && t.progress < 100).sort((a, b) => a.idx - b.idx);
-    const st = rows.map((t) => t.sched.start).sort()[0]!;
-    const en = rows.map((t) => (t.sched.late ? addDays(today, 1) : t.sched.end!)).sort().at(-1)!;
-    const a = Math.max(0, idx(st));
-    const b = Math.min(NDAYS, idx(en));
-    const anyLate = rows.some((t) => t.sched.late);
-    const allDone = rows.every((t) => t.sched.done) && !miss.length;
-    const inst = f.installDate ? idx(f.installDate) : -1;
+  const rowView = (r: PlanRow & { objNum: number }, k: number, list: (PlanRow & { objNum: number })[]) => {
+    const odd = r.objNum % 2 === 0;
+    const first = k === 0 || list[k - 1]!.objNum !== r.objNum;
     return (
-      <div className="g-row grp item" key={`h${f.orderId}`}>
-        <div className="g-left" title="Відкрити замовлення" role="button" tabIndex={0} onClick={() => openOrder(f.orderId)} onKeyDown={(e) => e.key === 'Enter' && openOrder(f.orderId)}>
-          <span className="wr">
-            <span className="t1">
-              <b>
-                №{f.orderNum} · {f.clientName}
-              </b>
+      <tr key={r.id} className={`${odd ? 'alt' : ''} ${first ? '' : 'same'} ${r.fromOrder ? 'ord' : ''}`}>
+        <td className="num">{r.objNum}</td>
+        <td className="obj">{text(r, 'object', 'pl-objects')}</td>
+        <td>{text(r, 'client', 'pl-clients')}</td>
+        <td className="its">{text(r, 'items')}</td>
+        <td>{date(r, 'measureDate', 'Дата заміру')}</td>
+        <td>
+          {can(r, 'constructorId') ? (
+            <select key={`${r.id}-${r.constructorId}`} value={r.constructorId ?? ''} aria-label="Конструктор" onChange={(e) => save(r, { constructorId: e.target.value ? Number(e.target.value) : null })}>
+              <option value="">—</option>
+              {d.constructors.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+          ) : (
+            (r.constructorName ?? '')
+          )}
+        </td>
+        <td>{date(r, 'constructiveDate', 'Дата конструктиву')}</td>
+        <td>{date(r, 'kitDate', 'Дата комплектування')}</td>
+        <td>{date(r, 'installDate', 'Дата монтажу')}</td>
+        {untilInstall(r)}
+        <td>
+          {r.orderId ? (
+            <>
+              <button type="button" className="lnk" onClick={() => openOrder(r.orderId!)} title="Відкрити замовлення — дати й вироби змінюються там">
+                №{r.orderNum} ↗
+              </button>
+              <div className="muted" style={{ fontSize: 11 }}>
+                {r.orderStatus}
+              </div>
+            </>
+          ) : (
+            <span className="muted" title="Вільний рядок — заповнюється вручну">
+              вручну
             </span>
-            <span className="t2">
-              {[f.address, f.itemNames.join(', ')].filter(Boolean).join(' · ') || 'вироби ще не додано'}
-              {f.installDate ? ` · монтаж ${ddmm(f.installDate)}` : ''}
-            </span>
-            {!!miss.length && (
-              <span className="t2 miss">
-                ще не поставили термін: {miss.map((t) => `${(t.assigneeName ?? '—').split(' ')[0]} (${t.stage.toLowerCase()})`).join(', ')}
-              </span>
-            )}
-          </span>
-        </div>
-        <div className="g-track" style={{ width: NDAYS * DW }}>
-          {b > a && <span className={`span ${allDone ? 'done' : anyLate ? 'late' : ''}`} style={{ left: a * DW + 2, width: (b - a) * DW - 4 }} />}
-          {inst >= 0 && inst < NDAYS && <span title={`Планова дата монтажу ${fmtDate(f.installDate)}`} className="dia" style={{ left: inst * DW + 8 }} />}
-        </div>
-      </div>
-    );
-  };
-
-  const personHead = (rows: PlanTaskFull[]) => {
-    const f = rows[0]!;
-    const load = rows.filter((t) => !t.sched.done).reduce((s, t) => s + (t.days ?? 0), 0);
-    return (
-      <div className="g-row grp" key={`p${f.assigneeId}`}>
-        <div className="g-left">
-          <span className="av">{initials(f.assigneeName ?? '—')}</span>
-          <span style={{ minWidth: 0, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-            {f.assigneeName ?? '—'}
-            <br />
-            <small className="muted" style={{ fontWeight: 400 }}>
-              {f.assigneeRoles.join(', ')} · в роботі {load} дн.
-            </small>
-          </span>
-        </div>
-        <div className="g-track" style={{ width: NDAYS * DW }} />
-      </div>
-    );
-  };
-
-  const row = (t: PlanTaskFull) => {
-    const r = t.sched;
-    return (
-      <div className="g-row" key={t.id}>
-        {group === 'item' ? (
-          <div className="g-left who-row" role="button" tabIndex={0} onClick={() => setOpen(t)} onKeyDown={(e) => e.key === 'Enter' && setOpen(t)}>
-            <span className="av sm">{initials(t.assigneeName ?? '—')}</span>
-            <span className="wr">
-              <span className={`t1 ${cls(t)}`}>{t.assigneeName ?? '—'}</span>
-              <span className="t2">
-                {t.stage} · {t.days} {dword(t.days ?? 0)} · {ddmm(r.start)}–{ddmm(r.last)}
-                {r.done ? ' · готово' : t.progress ? ` · ${t.progress}%` : ''}
-                {r.late && <b className="st-late"> · +{r.lateBy}</b>}
-              </span>
-            </span>
-          </div>
-        ) : (
-          <div className="g-left" role="button" tabIndex={0} onClick={() => setOpen(t)} onKeyDown={(e) => e.key === 'Enter' && setOpen(t)}>
-            <span className={`t1 ${cls(t)}`}>• №{t.orderNum} · {t.clientName}</span>
-            <span className="t2">
-              {t.stage} · {t.days} дн.{r.late && <b className="st-late"> · +{r.lateBy}</b>}
-            </span>
-          </div>
+          )}
+        </td>
+        {edit && (
+          <td>
+            <select value={r.month ?? ''} aria-label="Місяць у плані" title="У якому місяці показувати рядок" onChange={(e) => save(r, { month: e.target.value || null })}>
+              <option value="">авто</option>
+              {[...new Set([...months, ...(r.month ? [r.month] : [])])].sort().map((m) => (
+                <option key={m} value={m}>
+                  {monthLabel(m)}
+                </option>
+              ))}
+            </select>
+          </td>
         )}
-        <div className="g-track" style={{ width: NDAYS * DW }}>
-          {bar(t)}
-        </div>
-      </div>
+        <td className="nt">{text(r, 'note')}</td>
+        {edit && (
+          <td className="act">
+            {!r.fromOrder && (
+              <>
+                <button
+                  type="button"
+                  className="btn sm"
+                  title="Ще один виріб цього обʼєкта"
+                  onClick={() => add.mutate({ object: r.object, client: r.client, constructorId: r.constructorId, month: r.month })}
+                >
+                  ＋
+                </button>
+                <button type="button" className="btn sm" title="Видалити рядок" onClick={() => confirm('Видалити рядок?') && remove.mutate(r.id)}>
+                  ✕
+                </button>
+              </>
+            )}
+          </td>
+        )}
+      </tr>
     );
   };
 
-  const assigneeOpts = people.filter((p) => !p.disabled || all.some((t) => t.assigneeId === p.id));
+  const cols = edit ? 14 : 12;
 
   return (
     <>
       <div className="bar">
         <h1 className="grow">Планування</h1>
-        <XlButton section="plan" />
-        <div className="legend">
-          <span>
-            <b style={{ background: 'var(--g)' }} />
-            за планом
-          </span>
-          <span>
-            <b style={{ background: 'var(--r)' }} />
-            прострочено
-          </span>
-          <span>
-            <b style={{ background: 'var(--dn)' }} />
-            виконано
-          </span>
-          <span>
-            <b style={{ background: 'var(--g-soft)' }} />
-            залишилось
-          </span>
-        </div>
-      </div>
-      {!!mineUnpl.length && (
-        <div className="mine">
-          <b>{admin ? 'Етапи без плану' : 'Вкажіть, скільки днів займуть ваші етапи'} ({mineUnpl.length}):</b>
-          {mineUnpl.map((t) => (
-            <button key={t.id} type="button" className="btn sm pri" onClick={() => setOpen(t)}>
-              №{t.orderNum} · {t.clientName} · {t.stage}
-            </button>
-          ))}
-        </div>
-      )}
-      <div className="bar">
-        <select value={group} onChange={(e) => setGroup(e.target.value as 'item' | 'person')} aria-label="Групування">
-          <option value="item">Групувати: за замовленнями</option>
-          <option value="person">Групувати: за відповідальними</option>
-        </select>
-        <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Відповідальний">
-          <option value="">Усі відповідальні</option>
-          {assigneeOpts.map((p) => (
-            <option key={p.id} value={p.id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-        <select
-          value={orderFilter}
-          onChange={(e) => setParams((p) => {
-            const n = new URLSearchParams(p);
-            if (e.target.value) n.set('pOrder', e.target.value);
-            else n.delete('pOrder');
-            return n;
-          })}
-          aria-label="Замовлення"
-        >
-          <option value="">Усі замовлення</option>
-          {(data?.orders ?? []).map((o) => (
-            <option key={o.id} value={o.id}>
-              №{o.num} · {o.clientName}
-            </option>
-          ))}
-        </select>
-        <select value={stage} onChange={(e) => setStage(e.target.value)} aria-label="Етап">
-          <option value="">Усі етапи</option>
-          {PLAN_STAGES.map((s) => (
-            <option key={s}>{s}</option>
-          ))}
-        </select>
-        <label className="chk">
-          <input type="checkbox" checked={showDone} onChange={(e) => setShowDone(e.target.checked)} /> Показувати здані замовлення
-        </label>
-        <span className="grow" />
-        {!!unplanned.length && (
-          <button type="button" className="btn sm" onClick={() => setShowUnpl((v) => !v)}>
-            {unplanned.length} етапів без кількості днів {showUnpl ? '▴' : '▾'}
+        <div className="seg">
+          <button type="button" aria-current={tab === 'rows'} onClick={() => setTab('rows')}>
+            Обʼєкти
           </button>
-        )}
-      </div>
-      {showUnpl && !!unplanned.length && (
-        <div className="panel" style={{ padding: '4px 14px', marginBottom: 12 }}>
-          <div className="list">
-            {unplanned.map((t) => (
-              <div className="li" key={t.id} style={{ cursor: 'pointer' }} role="button" tabIndex={0} onClick={() => setOpen(t)} onKeyDown={(e) => e.key === 'Enter' && setOpen(t)}>
-                <div className="m">
-                  №{t.orderNum} · {t.clientName} · {t.stage}
-                  <small>{t.assigneeName ?? '—'}</small>
-                </div>
-                <span className="btn sm">Вказати дні</span>
-              </div>
-            ))}
-          </div>
+          <button type="button" aria-current={tab === 'months'} onClick={() => setTab('months')}>
+            По місяцях
+          </button>
         </div>
-      )}
-      <div className="gantt" ref={scroller}>
-        <div className="g-in" style={{ width: W }}>
-          <div className="g-head">
-            <div className="g-left">{group === 'person' ? 'Відповідальний / замовлення' : 'Замовлення / хто і скільки днів'}</div>
-            <div className="g-days" style={{ width: NDAYS * DW }}>
-              {mons}
-              {days}
-            </div>
-          </div>
-          <div className="g-body">
-            {overlay}
-            {groups.length ? (
-              groups.map((g) => [group === 'person' ? personHead(g.rows) : itemHead(g.rows), ...g.rows.map(row)])
-            ) : (
-              <div className="empty" style={{ position: 'sticky', left: 0, width: 'min(100%, 600px)' }}>
-                Немає етапів із запланованими днями. План створюється разом із виробом, а відповідальні вказують кількість днів.
-              </div>
+        <XlButton section="plan" />
+      </div>
+
+      {tab === 'rows' ? (
+        <>
+          <div className="bar">
+            <input type="search" placeholder="Пошук: обʼєкт, замовник, вироби" value={search} onChange={(e) => setSearch(e.target.value)} style={{ minWidth: 260 }} />
+            <select value={who} onChange={(e) => setWho(e.target.value)} aria-label="Конструктор">
+              <option value="">Усі конструктори</option>
+              {d.constructors.map((c) => (
+                <option key={c.id} value={c.id}>
+                  {c.name}
+                </option>
+              ))}
+            </select>
+            <label className="chk">
+              <input type="checkbox" checked={hidePast} onChange={(e) => setHidePast(e.target.checked)} /> Ховати минулі місяці
+            </label>
+            <span className="grow" />
+            {edit && (
+              <button type="button" className="btn pri" onClick={() => add.mutate({})} disabled={add.isPending} title="Обʼєкт, якого немає серед замовлень">
+                + Вільний рядок
+              </button>
             )}
           </div>
-        </div>
-      </div>
-      <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-        Дні календарні. Етапи кожного замовлення (об'єкта): Прорахунок → Замір → Конструктив → Збірка → Монтаж. Кожен етап починається, коли закінчується
-        попередній, якщо дату початку не вказано вручну. Якщо етап прострочено, наступні зсуваються від сьогодні.
-      </p>
-      {open && (
-        <TaskModal
-          task={open}
-          prev={open.sched.prevId ? byId.get(open.sched.prevId) : null}
-          title={`№${open.orderNum} · ${open.clientName}`}
-          onClose={() => setOpen(null)}
-        />
+          <datalist id="pl-objects">
+            {objects.map((o) => (
+              <option key={o} value={o} />
+            ))}
+          </datalist>
+          <datalist id="pl-clients">
+            {clients.map((o) => (
+              <option key={o} value={o} />
+            ))}
+          </datalist>
+          <div className="tbl-wrap">
+            <table className="tplan">
+              <thead>
+                <tr>
+                  <th>№</th>
+                  <th>Обʼєкт / адреса</th>
+                  <th>Замовник</th>
+                  <th>Вироби</th>
+                  <th>Дата заміру</th>
+                  <th>Конструктор</th>
+                  <th>Дата конструктиву</th>
+                  <th>Дата комплектування</th>
+                  <th>Дата монтажу</th>
+                  <th title="Скільки днів до монтажу: жовте — 7 днів і менше, ✓ — дата минула">До монтажу</th>
+                  <th>Замовлення</th>
+                  {edit && <th>Місяць</th>}
+                  <th>Примітка</th>
+                  {edit && <th />}
+                </tr>
+              </thead>
+              <tbody>
+                {groups.length ? (
+                  groups.map((g) => [
+                    <tr key={`m${g.month}`} className={`secrow ${g.month === curMonth ? 'cur' : ''}`}>
+                      <th colSpan={cols}>
+                        {g.label}
+                        {edit && g.month && (
+                          <button type="button" className="lnk" onClick={() => add.mutate({ month: g.month })}>
+                            + рядок у цей місяць
+                          </button>
+                        )}
+                      </th>
+                    </tr>,
+                    ...g.rows.map((r, k) => rowView(r, k, g.rows)),
+                  ])
+                ) : (
+                  <tr>
+                    <td colSpan={cols} className="empty">
+                      {rows.length ? 'Нічого не знайдено.' : 'Поки порожньо. Замовлення зʼявляться тут, щойно дійдуть до статусу «Замір».'}
+                    </td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+            Кожне замовлення від статусу «Замір» потрапляє сюди саме: обʼєкт, замовник, вироби, конструктор і дати беруться із замовлення (дати заміру,
+            комплектування й монтажу — з картки, а поки там порожньо — з етапів вкладки «План»; конструктив — з етапу «Конструктив») і змінюються там. Тут для замовлення —
+            лише примітка і місяць. «Вільний рядок» — для обʼєктів поза замовленнями. Рядки з однаковою назвою обʼєкта мають один номер. Рядок стоїть у
+            місяці дати монтажу (поки її немає — останньої відомої дати), або в місяці, вибраному вручну.
+          </p>
+        </>
+      ) : (
+        <>
+          <div className="bar">
+            <label>
+              Рік:{' '}
+              <select value={yr} onChange={(e) => setYear(Number(e.target.value))}>
+                {yearOpts.map((y) => (
+                  <option key={y}>{y}</option>
+                ))}
+              </select>
+            </label>
+          </div>
+          <div className="tbl-wrap">
+            <table className="tplan-m">
+              <thead>
+                <tr>
+                  <th>Місяць</th>
+                  <th>Нових обʼєктів</th>
+                  <th>Замірів</th>
+                  <th>Конструктивів</th>
+                  <th>Комплектувань</th>
+                  <th>Монтажів</th>
+                </tr>
+              </thead>
+              <tbody>
+                {stats.map((s, i) => (
+                  <tr key={s.month} className={i === 12 ? 'tot' : s.month === curMonth ? 'cur' : ''}>
+                    <td>{s.label}</td>
+                    {([s.newObjects, s.measure, s.constructive, s.kit, s.install] as number[]).map((n, j) => (
+                      <td key={j} className="num">
+                        {n || (i === 12 ? 0 : '')}
+                      </td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
+            Кількості — за датами етапів, по рядках. Новий обʼєкт рахується в місяці його першого заміру.
+          </p>
+        </>
       )}
     </>
   );

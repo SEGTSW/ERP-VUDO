@@ -10,3 +10,4 @@ export * from './finance.js';
 export * from './pnl.js';
 export * from './timesheet.js';
 export * from './loans.js';
+export * from './planRows.js';

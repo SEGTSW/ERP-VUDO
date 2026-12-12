@@ -141,6 +141,45 @@ describe('P&L (10.2)', () => {
     const mgr = await loginAs('iryna');
     expect((await mgr.agent.put('/api/finance/pnl/fact').set('X-VUDO', '1').send({ month: m, line: 'admin', amount: 1 })).status).toBe(403);
   });
+
+  it('свої статті: додати, план і факт вручну (знак за типом), перейменувати, видалити разом із сумами', async () => {
+    const { a } = await setup();
+    const m = today.slice(0, 7);
+    const y = today.slice(0, 4);
+    const put = (kind: 'plan' | 'fact', line: string, amount: number | null) => a.agent.put(`/api/finance/pnl/${kind}`).set('X-VUDO', '1').send({ month: m, line, amount });
+    expect((await a.post('/api/finance/pnl/lines', { name: ' ', section: 'opex', kind: 'out' })).status).toBe(400);
+    expect((await a.post('/api/finance/pnl/lines', { name: 'X', section: 'other', kind: 'out' })).status).toBe(400);
+    const rent = (await a.post('/api/finance/pnl/lines', { name: 'Оренда цеху', section: 'opex', kind: 'out' })).body;
+    expect(rent).toMatchObject({ key: `u${rent.id}`, name: 'Оренда цеху', section: 'opex', kind: 'out' });
+    const grant = (await a.post('/api/finance/pnl/lines', { name: 'Грант', section: 'invest', kind: 'in' })).body;
+
+    // план — без знака; факт — знак за типом статті
+    expect((await put('plan', rent.key, 20000)).status).toBe(200);
+    expect((await put('fact', rent.key, 18000)).status).toBe(200);
+    expect((await put('fact', grant.key, -5000)).status).toBe(200);
+    expect((await put('plan', 'u999999', 1)).status).toBe(404);
+    expect((await put('plan', 'хтось', 1)).status).toBe(400);
+    let p = (await a.get(`/api/finance/pnl?year=${y}`)).body;
+    expect(p.custom).toHaveLength(2);
+    expect(p.plan[m][rent.key]).toBe(20000);
+    expect(p.fact[m]).toMatchObject({ [rent.key]: -18000, [grant.key]: 5000, income: 6000, net: 6000 });
+    expect(norm((await logTexts()).at(-1)!)).toBe(`P&L факт ${m} · Грант: пораховано → 5 000,00 грн`);
+
+    // перейменувати, видалити — з усіма сумами
+    expect((await a.agent.patch(`/api/finance/pnl/lines/${rent.id}`).set('X-VUDO', '1').send({ name: 'Оренда' })).status).toBe(200);
+    expect((await a.get(`/api/finance/pnl?year=${y}`)).body.custom[0].name).toBe('Оренда');
+    expect((await a.del(`/api/finance/pnl/lines/${rent.id}`)).status).toBe(200);
+    p = (await a.get(`/api/finance/pnl?year=${y}`)).body;
+    expect(p.custom.map((c: { name: string }) => c.name)).toEqual(['Грант']);
+    expect(p.plan[m][rent.key]).toBeUndefined();
+    expect(p.fact[m][rent.key]).toBeUndefined();
+    expect((await pool.query('SELECT count(*)::int AS n FROM pnl_override WHERE line = $1', [rent.key])).rows[0].n).toBe(0);
+    expect((await a.del(`/api/finance/pnl/lines/${rent.id}`)).status).toBe(404);
+
+    // лише власник
+    const mgr = await loginAs('iryna');
+    expect((await mgr.post('/api/finance/pnl/lines', { name: 'X', section: 'opex', kind: 'out' })).status).toBe(403);
+  });
 });
 
 describe('оплати, борги, дизайнерам, нарахування (10.3–10.6)', () => {

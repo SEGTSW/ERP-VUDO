@@ -47,11 +47,31 @@ export function planSigned(line: PnlLine, raw: number): number {
 
 export type LineSums = Partial<Record<PnlLine, number>>;
 
-/** (18) Виручка = Дохід + Витрати на замовлення; Маржа % = Виручка / Дохід. (19) Результат і операційна маржа. */
-export function pnlDerived(s: LineSums) {
-  const g = (k: PnlLine) => s[k] ?? 0;
+/** Своя стаття P&L, додана вручну: ключ рядка — 'u<id>'. */
+export interface CustomLine {
+  id: number;
+  key: string;
+  name: string;
+  /** opex — операційна (входить у «Результат»), invest — інвестиційна */
+  section: 'opex' | 'invest';
+  /** out — витрата (з мінусом), in — надходження (з плюсом) */
+  kind: 'out' | 'in';
+}
+export const customKey = (id: number) => `u${id}`;
+export const isCustomKey = (k: string) => /^u\d+$/.test(k);
+
+/** Знак суми своєї статті: витрата — з мінусом, надходження — з плюсом. */
+export const customSigned = (kind: 'out' | 'in', raw: number) => (kind === 'out' ? -Math.abs(raw) : Math.abs(raw));
+
+/**
+ * (18) Виручка = Дохід + Витрати на замовлення; Маржа % = Виручка / Дохід. (19) Результат і операційна маржа.
+ * extraOpex — ключі своїх статей операційної діяльності (теж входять у результат).
+ */
+export function pnlDerived(s: LineSums, extraOpex: readonly string[] = []) {
+  const all = s as Partial<Record<string, number>>;
+  const g = (k: string) => all[k] ?? 0;
   const revenue = g('income') + g('orderCost');
-  const result = revenue + OPEX_LINES.reduce((t, k) => t + g(k), 0);
+  const result = revenue + [...OPEX_LINES, ...extraOpex].reduce((t, k) => t + g(k), 0);
   return {
     revenue,
     margin: g('income') ? (revenue / g('income')) * 100 : null,

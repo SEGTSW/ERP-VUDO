@@ -29,6 +29,7 @@ async function setup() {
 describe('планування (розділ 8)', () => {
   it('відповідальний вказує дні; ланцюжок дат; журнал', async () => {
     const { task, o } = await setup();
+    const tasksOf = async (x: { get: (u: string) => Promise<{ body: { tasks: unknown } }> }) => ({ tasks: (await x.get(`/api/orders/${o.id}`)).body.tasks as { id: number; sched: unknown }[] });
     const mr = await loginAs('maria');
     const calc = task('Прорахунок');
     const m = await loginAs('iryna');
@@ -38,21 +39,18 @@ describe('планування (розділ 8)', () => {
     // Цех не може змінити чужий етап
     const rm = await loginAs('roman');
     expect((await rm.patch(`/api/plan/tasks/${constr.id}`, { days: 5, startDate: null, progress: 0, comment: '' })).status).toBe(403);
-    const plan = (await mr.get('/api/plan')).body;
-    const z = plan.tasks.find((x: { id: number }) => x.id === constr.id);
+    const plan = await tasksOf(mr);
+    const z = plan.tasks.find((x) => x.id === constr.id)!;
     // Конструктив починається одразу після Прорахунку (2 дні від сьогодні); Замір без дати не займає днів
     expect(z.sched).toMatchObject({ planned: true, start: addDays(today, 2), last: addDays(today, 4) });
-    expect(z.orderNum).toBe(o.num);
-    expect(z.orderStatus).toBe('Звернення');
-    expect(JSON.stringify(plan)).not.toMatch(/price|грн/);
     expect((await logTexts()).at(-1)).toBe('План · Конструктив: днів — → 3, виконано 50%');
   });
 
   it('прострочений етап червоний; наступні починаються не раніше за сьогодні', async () => {
-    const { task, m } = await setup();
+    const { task, m, o } = await setup();
     await m.patch(`/api/plan/tasks/${task('Прорахунок').id}`, { days: 2, startDate: addDays(today, -10), progress: 30, comment: '' });
     await m.patch(`/api/plan/tasks/${task('Конструктив').id}`, { days: 1, startDate: null, progress: 0, comment: '' });
-    const plan = (await m.get('/api/plan')).body;
+    const plan = (await m.get(`/api/orders/${o.id}`)).body;
     const calc = plan.tasks.find((x: { stage: string }) => x.stage === 'Прорахунок');
     const zam = plan.tasks.find((x: { stage: string }) => x.stage === 'Конструктив');
     expect(calc.sched).toMatchObject({ late: true, lateBy: 9 });
@@ -79,7 +77,7 @@ describe('дата заміру — факт від менеджера', () => {
       constructorIds: [], installerIds: [], measureDate: d, installDate: null, readyDate: null, delivery: 0, discount: 0, discountType: 'грн', comment: '',
     });
     const t = await loginAs('taras');
-    const plan = (await t.get('/api/plan')).body;
+    const plan = (await t.get(`/api/orders/${o.id}`)).body;
     const z = plan.tasks.find((x: { stage: string }) => x.stage === 'Замір');
     expect(z.sched).toMatchObject({ planned: true, start: d, last: d });
     expect((await t.get(`/api/myday?date=${d}`)).body.visits[0]).toMatchObject({ stage: 'Замір', address: 'Київ, Хрещатик 1' });
@@ -247,10 +245,104 @@ describe('План: усі закріплені бачать етап', () => {
     });
     for (const [login, stage, uid] of [['taras', 'Монтаж', ids.taras], ['oleh', 'Монтаж', ids.oleh], ['maria', 'Конструктив', ids.maria], ['maks', 'Конструктив', all.maks]] as const) {
       const s = await loginAs(login);
-      const t = (await s.get('/api/plan')).body.tasks.find((x: { stage: string }) => x.stage === stage);
+      const t = (await s.get(`/api/orders/${o.id}`)).body.tasks.find((x: { stage: string }) => x.stage === stage);
       expect(t.team).toContain(uid);
       const r = await s.patch(`/api/plan/tasks/${t.id}`, { days: 2, startDate: today, progress: 0, comment: '' });
       expect(r.status, `${login}: ${JSON.stringify(r.body)}`).toBe(200);
     }
+  });
+});
+
+describe('планування — календар обʼєктів', () => {
+  it('вільні рядки: додати, змінити, видалити; конструктор лише з роллю; змінює лише офіс; сум немає', async () => {
+    const { ids, m } = await setup();
+    const add = await m.post('/api/plan/rows', { object: 'PrideBud №1 — Володимира Великого 42', client: 'PrideBud', items: 'Кухня', measureDate: '2026-10-02', installDate: '2026-10-16' });
+    expect(add.status).toBe(201);
+    expect(add.body).toMatchObject({ object: 'PrideBud №1 — Володимира Великого 42', measureDate: '2026-10-02', installDate: '2026-10-16', kitDate: null, month: null, orderId: null });
+    // конструктор — лише з роллю «Конструктор»; дати й місяць перевіряються
+    expect((await m.patch(`/api/plan/rows/${add.body.id}`, { constructorId: ids.roman })).status).toBe(400);
+    expect((await m.patch(`/api/plan/rows/${add.body.id}`, { month: '2026-13' })).status).toBe(400);
+    expect((await m.patch(`/api/plan/rows/${add.body.id}`, { kitDate: '12.10.2026' })).status).toBe(400);
+    const up = await m.patch(`/api/plan/rows/${add.body.id}`, { constructorId: ids.maria, kitDate: '2026-10-12', month: '2026-11', installDate: '' });
+    expect(up.body).toMatchObject({ constructorName: 'Марія Ткач', kitDate: '2026-10-12', month: '2026-11', installDate: null, items: 'Кухня' });
+    // виконавці бачать, але не змінюють
+    const r = await loginAs('roman');
+    const view = (await r.get('/api/plan')).body;
+    expect(view.rows).toHaveLength(1);
+    expect(view.rows[0].fromOrder).toBe(false);
+    expect(view.canEdit).toBe(false);
+    expect(JSON.stringify(view)).not.toMatch(/price|грн/);
+    expect((await r.post('/api/plan/rows', { object: 'X' })).status).toBe(403);
+    expect((await r.patch(`/api/plan/rows/${add.body.id}`, { object: 'X' })).status).toBe(403);
+    expect((await r.del(`/api/plan/rows/${add.body.id}`)).status).toBe(403);
+    expect((await m.get('/api/plan')).body.constructors.map((c: { name: string }) => c.name)).toEqual(['Марія Ткач']);
+    expect((await m.del(`/api/plan/rows/${add.body.id}`)).status).toBe(200);
+    expect((await m.get('/api/plan')).body.rows).toHaveLength(0);
+    expect((await m.del(`/api/plan/rows/${add.body.id}`)).status).toBe(404);
+  });
+
+  it('замовлення від «Замір» зʼявляється саме, дані — із замовлення; у рядку змінюються лише примітка і місяць', async () => {
+    const { ids, m, o, task } = await setup();
+    // звернення і прорахунок — ще не в календарі
+    expect((await m.get('/api/plan')).body.rows).toHaveLength(0);
+    await m.post(`/api/orders/${o.id}/status`, { to: 'Прорахунок', mode: 'step' });
+    expect((await m.get('/api/plan')).body.rows).toHaveLength(0);
+    const d = addDays(today, 3);
+    await m.post(`/api/orders/${o.id}/status`, { to: 'Замір', mode: 'step', values: { address: 'Ірпінь, Соборна 5', measureDate: d, measurerId: ids.taras } });
+    await m.post(`/api/orders/${o.id}/items`, { name: 'Кухня', type: 'кухня', description: '', pre: { korpus: 20000 }, designerPct: null });
+    await m.patch(`/api/plan/tasks/${task('Конструктив').id}`, { days: 3, startDate: addDays(today, 10), progress: 0, comment: '', assigneeId: ids.maria });
+    await m.patch(`/api/plan/tasks/${task('Збірка').id}`, { days: 2, startDate: addDays(today, 20), progress: 0, comment: '' });
+    await m.patch(`/api/plan/tasks/${task('Монтаж').id}`, { days: 1, startDate: addDays(today, 30), progress: 0, comment: '' });
+
+    const view = (await m.get('/api/plan')).body;
+    expect(view.rows).toHaveLength(1);
+    const row = view.rows[0];
+    expect(row).toMatchObject({
+      orderId: o.id, orderNum: o.num, fromOrder: true, orderStatus: 'Замір',
+      object: 'Ірпінь, Соборна 5', client: 'Олена Петренко', items: 'Шафа-купе, Кухня',
+      measureDate: d, constructorId: ids.maria, constructorName: 'Марія Ткач',
+      constructiveDate: addDays(today, 12), kitDate: addDays(today, 20), installDate: addDays(today, 30),
+    });
+    expect(JSON.stringify(view)).not.toMatch(/price|korpus|20000|10000/);
+    // повторне відкриття не дублює рядок
+    expect((await m.get('/api/plan')).body.rows).toHaveLength(1);
+
+    // дата комплектування з картки замовлення важливіша за етап «Збірка»
+    const card = (await m.get(`/api/orders/${o.id}`)).body;
+    const kit = addDays(today, 18);
+    const save = await m.patch(`/api/orders/${o.id}`, {
+      clientId: card.client.id, address: card.address, source: card.source, designerId: null, managerId: ids.iryna, measurerId: ids.taras,
+      constructorIds: [], installerIds: [], measureDate: d, installDate: null, readyDate: null, kitDate: kit,
+      delivery: 0, discount: 0, discountType: 'грн', comment: '',
+    });
+    expect(save.status, JSON.stringify(save.body)).toBe(200);
+    expect((await m.get(`/api/orders/${o.id}`)).body.kitDate).toBe(kit);
+    expect((await m.get('/api/plan')).body.rows[0]).toMatchObject({ kitDate: kit, constructorName: 'Марія Ткач' });
+    // без поля kitDate дата не скидається
+    await m.patch(`/api/orders/${o.id}`, {
+      clientId: card.client.id, address: card.address, source: card.source, designerId: null, managerId: ids.iryna, measurerId: ids.taras,
+      constructorIds: [], installerIds: [], measureDate: d, installDate: null, readyDate: null, delivery: 0, discount: 0, discountType: 'грн', comment: '',
+    });
+    expect((await m.get(`/api/orders/${o.id}`)).body.kitDate).toBe(kit);
+
+    // примітка й місяць — так; обʼєкт, дати, видалення — ні
+    expect((await m.patch(`/api/plan/rows/${row.id}`, { note: 'ключі у консьєржа', month: '2027-01' })).status).toBe(200);
+    expect((await m.patch(`/api/plan/rows/${row.id}`, { installDate: '2027-01-05' })).body.error).toMatch(/із замовлення/);
+    expect((await m.patch(`/api/plan/rows/${row.id}`, { object: 'X' })).status).toBe(400);
+    expect((await m.del(`/api/plan/rows/${row.id}`)).status).toBe(400);
+
+    // зміни в замовленні одразу видно в календарі
+    await m.patch(`/api/plan/tasks/${task('Монтаж').id}`, { days: 1, startDate: addDays(today, 40), progress: 0, comment: '' });
+    const after = (await m.get('/api/plan')).body.rows[0];
+    expect(after).toMatchObject({ installDate: addDays(today, 40), note: 'ключі у консьєржа', month: '2027-01' });
+  });
+
+  it('архівне замовлення і Відмова в календарі не показуються', async () => {
+    const { ids, m, o } = await setup();
+    await m.post(`/api/orders/${o.id}/status`, { to: 'Прорахунок', mode: 'step' });
+    await m.post(`/api/orders/${o.id}/status`, { to: 'Замір', mode: 'step', values: { address: 'Ірпінь', measureDate: today, measurerId: ids.taras } });
+    expect((await m.get('/api/plan')).body.rows).toHaveLength(1);
+    await m.post(`/api/orders/${o.id}/status`, { to: 'Відмова', mode: 'jump', values: { refuseReason: 'дорого' } });
+    expect((await m.get('/api/plan')).body.rows).toHaveLength(0);
   });
 });

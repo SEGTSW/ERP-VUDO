@@ -22,6 +22,7 @@ type Form = {
   installerIds: number[];
   measureDate: string;
   installDate: string;
+  kitDate: string;
   readyDate: string;
   delivery: string;
   discount: string;
@@ -40,6 +41,7 @@ const fromCard = (o: OfficeCard): Form => ({
   installerIds: o.installerIds,
   measureDate: o.measureDate ?? '',
   installDate: o.installDate ?? '',
+  kitDate: o.kitDate ?? '',
   readyDate: o.readyDate ?? '',
   delivery: o.delivery ? String(o.delivery) : '',
   discount: o.discount ? String(o.discount) : '',
@@ -199,6 +201,10 @@ export function MainTab({ o }: { o: OfficeCard }) {
                 {lateBy ? ` · не встигаємо на ${lateBy} дн.` : ''}
               </span>
             )}
+          </label>
+          <label className="f">
+            Дата комплектування
+            <input type="date" value={f.kitDate} onChange={(e) => setF({ ...f, kitDate: e.target.value })} />
           </label>
           <label className="f">
             Готовність (план)

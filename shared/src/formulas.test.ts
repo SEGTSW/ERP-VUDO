@@ -175,6 +175,16 @@ describe('P&L — формули 18–19', () => {
     expect(planSigned('credit', -5000)).toBe(-5000);
     expect(planSigned('income', 100)).toBe(100);
   });
+
+  it('свої статті операційної діяльності входять у результат, інвестиційні — ні', async () => {
+    const { pnlDerived, customSigned } = await import('./pnl.js');
+    const s = { income: 100000, orderCost: -40000, admin: -10000, u1: -5000, u2: 7000 } as Record<string, number>;
+    expect(pnlDerived(s).result).toBe(50000);
+    expect(pnlDerived(s, ['u1']).result).toBe(45000);
+    expect(customSigned('out', 300)).toBe(-300);
+    expect(customSigned('out', -300)).toBe(-300);
+    expect(customSigned('in', -300)).toBe(300);
+  });
 });
 
 describe('позики і рахунки до оплати', () => {

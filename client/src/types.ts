@@ -180,6 +180,7 @@ export interface OfficeCard {
   measurerId: number | null;
   constructorIds: number[];
   installerIds: number[];
+  kitDate: string | null;
   readyDate: string | null;
   installDate: string | null;
   planInstall: string | null;
@@ -220,6 +221,7 @@ export interface ExecCard {
   comment: string | null;
   measureDate: string | null;
   measurerName: string | null;
+  kitDate: string | null;
   readyDate: string | null;
   installDate: string | null;
   installerNames: string[];

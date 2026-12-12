@@ -8,7 +8,7 @@ import type { PlanTask } from '../../types';
 import { useToast } from '../../ui/toast';
 import { TaskModal, useInvalidatePlan } from '../../plan/TaskModal';
 
-/** Вкладка «План»: по кожному виробу 5 етапів; клік — вікно етапу; «На діаграмі» — Планування з фільтром за замовленням. */
+/** Вкладка «План»: по кожному виробу 5 етапів; клік — вікно етапу; «Планування» — календар обʼєктів. */
 export function PlanTab({
   orderId,
   num,
@@ -44,8 +44,8 @@ export function PlanTab({
         <div className="hd">
           <h2>План робіт по об'єкту</h2>
           {list.length ? (
-            <button type="button" className="btn sm" onClick={() => navigate(`/plan?pOrder=${orderId}`)}>
-              На діаграмі
+            <button type="button" className="btn sm" onClick={() => navigate('/plan')}>
+              Планування
             </button>
           ) : (
             office && (

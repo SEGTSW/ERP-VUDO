@@ -1,6 +1,6 @@
-import { Fragment, useLayoutEffect, useRef, useState } from 'react';
+import { Fragment, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { FUTURE_CLOSED, FUTURE_CLOSED_LABEL, INVEST_LINES, OPEX_LINES, kop, lineLabel, orderCostShown, planSigned, pnlDerived, type LineSums, type PnlLine } from '@vudo/shared';
+import { FUTURE_CLOSED, FUTURE_CLOSED_LABEL, INVEST_LINES, OPEX_LINES, customSigned, kop, lineLabel, orderCostShown, planSigned, pnlDerived, type CustomLine, type LineSums, type PnlLine } from '@vudo/shared';
 import { api, errorText } from '../api';
 import { ConfirmButton } from '../ui/common';
 import { useToast } from '../ui/toast';
@@ -15,6 +15,8 @@ interface PnlData {
   futureClosed: Record<string, number>;
   /** Суми факту, вписані вручну; computed — що було б без них */
   overrides: { month: string; line: string; amount: number; computed: number | null }[];
+  /** Свої статті, додані вручну */
+  custom: CustomLine[];
   /** Місяці, де факт перенесено з файлу */
   fixed: { month: string; note: string }[];
   before: { plan: LineSums; fact: LineSums } | null;
@@ -94,6 +96,25 @@ export function PnlTab() {
     },
     onError: (e) => toast(errorText(e), true),
   });
+  const refreshAll = () => {
+    for (const k of ['finance', 'log']) void qc.invalidateQueries({ queryKey: [k] });
+  };
+  const addLine = useMutation({
+    mutationFn: (v: { name: string; section: 'opex' | 'invest'; kind: 'out' | 'in' }) => api.post('/finance/pnl/lines', v),
+    onSuccess: () => (refreshAll(), setNewLine(null), toast('Статтю додано')),
+    onError: (e) => toast(errorText(e), true),
+  });
+  const renameLine = useMutation({
+    mutationFn: (v: { id: number; name: string }) => api.patch(`/finance/pnl/lines/${v.id}`, { name: v.name }),
+    onSuccess: refreshAll,
+    onError: (e) => toast(errorText(e), true),
+  });
+  const delLine = useMutation({
+    mutationFn: (id: number) => api.del(`/finance/pnl/lines/${id}`),
+    onSuccess: () => (refreshAll(), toast('Статтю видалено')),
+    onError: (e) => toast(errorText(e), true),
+  });
+  const [newLine, setNewLine] = useState<{ name: string; section: 'opex' | 'invest'; kind: 'out' | 'in' } | null>(null);
   const d = q.data;
   const wrap = useRef<HTMLDivElement>(null);
   // При відкритті таблиця прокручена так, щоб було видно поточний місяць
@@ -106,29 +127,46 @@ export function PnlTab() {
   if (!d) return <div className="warnbox">Не вдалося завантажити P&L.</div>;
   const cur = d.today.slice(0, 7);
   const ms = d.months;
+  const customBy = new Map(d.custom.map((c) => [c.key, c]));
+  // свої статті операційної діяльності теж входять у «Результат»
+  const extraOpex = d.custom.filter((c) => c.section === 'opex').map((c) => c.key);
+  const derive = (s: LineSums) => pnlDerived(s, extraOpex);
   // План зі знаком (для розрахункових рядків)
   const planS = (m: string): LineSums =>
-    Object.fromEntries(Object.entries(d.plan[m] ?? {}).map(([k, v]) => [k, planSigned(k as PnlLine, v)])) as LineSums;
+    Object.fromEntries(
+      Object.entries(d.plan[m] ?? {}).map(([k, v]) => {
+        const c = customBy.get(k);
+        return [k, c ? customSigned(c.kind, v) : planSigned(k as PnlLine, v)];
+      }),
+    ) as LineSums;
+  const val = (s: LineSums, k: string) => (s as Record<string, number | undefined>)[k];
   const hasPlan = (m: string) => Object.keys(d.plan[m] ?? {}).length > 0;
   const F = (m: string) => (d.fact[m] ?? {}) as LineSums & { net?: number };
   const tot = (get: (m: string) => number | null | undefined) => ms.reduce((s, m) => s + (get(m) ?? 0), 0);
   const cc = (m: string) => (m === cur ? 'cur' : '');
 
   // Факт рядка на екрані: витрати на замовлення — без закритих майбутніх витрат
-  const shown = (k: PnlLine, m: string) => (k === 'orderCost' ? orderCostShown(F(m).orderCost, d.futureClosed[m]) : F(m)[k]);
+  const shown = (k: string, m: string) => (k === 'orderCost' ? orderCostShown(F(m).orderCost, d.futureClosed[m]) : val(F(m), k));
+  const labelOf = (k: string) => customBy.get(k)?.name ?? lineLabel(k);
 
   // Факт можна виправити вручну: порожнє поле повертає пораховану суму
   const ovOf = (m: string, k: string) => d.overrides.find((x) => x.month === m && x.line === k);
-  const factCell = (k: PnlLine, m: string) => {
+  const factCell = (k: string, m: string) => {
     const o = ovOf(m, k);
     const v = shown(k, m);
     return (
       <td key={m} className={cc(m)}>
         <PlanCell
           value={v == null || v === 0 ? (o ? 0 : undefined) : v}
-          label={`Факт ${lineLabel(k)} ${m}`}
-          className={`fact ${(v ?? 0) < 0 ? 'neg' : ''} ${o ? 'ovr' : ''}`}
-          title={o ? `Вписано вручну. Пораховано: ${o.computed == null ? '—' : kop(o.computed)}. Очистіть поле, щоб повернути.` : 'Факт з обліку. Можна вписати іншу суму.'}
+          label={`Факт ${labelOf(k)} ${m}`}
+          className={`fact ${(v ?? 0) < 0 ? 'neg' : ''} ${o && !customBy.has(k) ? 'ovr' : ''}`}
+          title={
+            customBy.has(k)
+              ? 'Своя стаття: факт вписується вручну, без мінуса.'
+              : o
+                ? `Вписано вручну. Пораховано: ${o.computed == null ? '—' : kop(o.computed)}. Очистіть поле, щоб повернути.`
+                : 'Факт з обліку. Можна вписати іншу суму.'
+          }
           onCommit={(x) => fixFact.mutate({ month: m, line: k, amount: x })}
         />
       </td>
@@ -141,24 +179,25 @@ export function PnlTab() {
   const isFixed = (m: string) => d.fixed.find((x) => x.month === m);
   const noteOf = (m: string, k: string) => d.notes.find((x) => x.month === m && x.line === k)?.text;
 
-  const base = (k: PnlLine) => (
+  const base = (k: string, head?: ReactNode) => (
     <Fragment key={k}>
-      <tr className="pl">
+      <tr className={`pl ${customBy.has(k) ? 'own' : ''}`}>
         <th rowSpan={2}>
-          {lineLabel(k)}
-          <small>план / факт</small>
+          {labelOf(k)}
+          <small>{customBy.has(k) ? 'своя стаття · план / факт' : 'план / факт'}</small>
+          {head}
         </th>
-        {bc(B?.plan[k])}
+        {bc(B ? val(B.plan, k) : undefined)}
         {ms.map((m) => (
           <td key={m} className={cc(m)}>
-            <PlanCell value={d.plan[m]?.[k]} label={`План ${lineLabel(k)} ${m}`} onCommit={(v) => save.mutate({ month: m, line: k, amount: v })} />
+            <PlanCell value={d.plan[m]?.[k]} label={`План ${labelOf(k)} ${m}`} onCommit={(v) => save.mutate({ month: m, line: k, amount: v })} />
             {noteOf(m, k) && <small className="muted" style={{ display: 'block', whiteSpace: 'normal', textAlign: 'right' }}>{noteOf(m, k)}</small>}
           </td>
         ))}
-        <td className="r num">{num(tot((m) => planS(m)[k]))}</td>
+        <td className="r num">{num(tot((m) => val(planS(m), k)))}</td>
       </tr>
-      <tr className="fa">
-        {bc(B?.fact[k])}
+      <tr className={`fa ${customBy.has(k) ? 'own' : ''}`}>
+        {bc(B ? val(B.fact, k) : undefined)}
         {ms.map((m) => factCell(k, m))}
         <td className="r num">{num(tot((m) => shown(k, m)))}</td>
       </tr>
@@ -172,28 +211,28 @@ export function PnlTab() {
           {label}
           <small>план / факт</small>
         </th>
-        {B && bc(isPct ? null : pnlDerived(B.plan)[key], isPct ? pct(pnlDerived(B.plan)[key]) : undefined)}
+        {B && bc(isPct ? null : derive(B.plan)[key], isPct ? pct(derive(B.plan)[key]) : undefined)}
         {ms.map((m) => {
-          const v = hasPlan(m) ? pnlDerived(planS(m))[key] : null;
+          const v = hasPlan(m) ? derive(planS(m))[key] : null;
           return (
             <td key={m} className={`r num ${cc(m)}`}>
               {isPct ? pct(v) : num(v)}
             </td>
           );
         })}
-        <td className="r num">{isPct ? '' : num(tot((m) => (hasPlan(m) ? pnlDerived(planS(m))[key] : 0)))}</td>
+        <td className="r num">{isPct ? '' : num(tot((m) => (hasPlan(m) ? derive(planS(m))[key] : 0)))}</td>
       </tr>
       <tr className="fa calc">
         {B && <td />}
         {ms.map((m) => {
-          const v = pnlDerived(F(m))[key];
+          const v = derive(F(m))[key];
           return (
             <td key={m} className={`r num ${cc(m)} ${(v ?? 0) < 0 ? 'neg' : ''}`}>
               {isPct ? pct(v) : num(v)}
             </td>
           );
         })}
-        <td className="r num">{isPct ? '' : num(tot((m) => pnlDerived(F(m))[key]))}</td>
+        <td className="r num">{isPct ? '' : num(tot((m) => derive(F(m))[key]))}</td>
       </tr>
     </Fragment>
   );
@@ -220,6 +259,30 @@ export function PnlTab() {
       <td className="r num">{num(tot(get))}</td>
     </tr>
   );
+  const own = (section: 'opex' | 'invest') =>
+    d.custom
+      .filter((c) => c.section === section)
+      .map((c) =>
+        base(
+          c.key,
+          <span className="ownctl">
+            <button
+              type="button"
+              className="lnk"
+              title="Перейменувати"
+              onClick={() => {
+                const n = prompt('Назва статті', c.name)?.trim();
+                if (n && n !== c.name) renameLine.mutate({ id: c.id, name: n });
+              }}
+            >
+              ✎
+            </button>
+            <button type="button" className="lnk" title="Видалити статтю" onClick={() => confirm(`Видалити статтю «${c.name}» разом з усіма її сумами?`) && delLine.mutate(c.id)}>
+              ✕
+            </button>
+          </span>,
+        ),
+      );
   let bal = d.opening;
   const balance = ms.map((m) => (bal += F(m).net ?? 0));
 
@@ -234,9 +297,39 @@ export function PnlTab() {
           ))}
         </select>
         <span className="grow" />
+        <button type="button" className="btn" onClick={() => setNewLine(newLine ? null : { name: '', section: 'opex', kind: 'out' })}>
+          + Стаття
+        </button>
         <ImportButton kind="pnl" />
         <small className="muted">План вводиться в клітинки (витрати без мінуса). Факт рахується з обліку, але суму можна виправити вручну — такі клітинки підсвічені.</small>
       </div>
+      {newLine && (
+        <form
+          className="bar note"
+          style={{ marginBottom: 12 }}
+          onSubmit={(e) => {
+            e.preventDefault();
+            addLine.mutate(newLine);
+          }}
+        >
+          <b>Нова стаття P&L</b>
+          <input autoFocus placeholder="Назва, напр. «Оренда цеху»" value={newLine.name} maxLength={100} onChange={(e) => setNewLine({ ...newLine, name: e.target.value })} style={{ minWidth: 240 }} />
+          <select value={newLine.section} aria-label="Розділ" onChange={(e) => setNewLine({ ...newLine, section: e.target.value as 'opex' | 'invest' })}>
+            <option value="opex">Операційна діяльність (входить у результат)</option>
+            <option value="invest">Інвестиційна діяльність</option>
+          </select>
+          <select value={newLine.kind} aria-label="Тип" onChange={(e) => setNewLine({ ...newLine, kind: e.target.value as 'out' | 'in' })}>
+            <option value="out">Витрата (з мінусом)</option>
+            <option value="in">Надходження (з плюсом)</option>
+          </select>
+          <button type="submit" className="btn pri" disabled={!newLine.name.trim() || addLine.isPending}>
+            Додати
+          </button>
+          <button type="button" className="btn" onClick={() => setNewLine(null)}>
+            Скасувати
+          </button>
+        </form>
+      )}
       {!!d.fixed.length && (
         <div className="note" style={{ marginBottom: 12, display: 'flex', gap: 8, flexWrap: 'wrap', alignItems: 'center' }}>
           Факт із файлу + операції, внесені в облік після імпорту. Рахувати місяць повністю з обліку:
@@ -302,7 +395,8 @@ export function PnlTab() {
             </tr>
             {derived('Виручка', 'revenue')}
             {derived('Маржа', 'margin', true)}
-            {OPEX_LINES.map(base)}
+            {OPEX_LINES.map((k) => base(k))}
+            {own('opex')}
             {derived('Результат операційної діяльності', 'result')}
             {derived('Операційна маржа', 'opMargin', true)}
             {sec('Майбутні витрати')}
@@ -310,7 +404,8 @@ export function PnlTab() {
             {futureRow('З них сплачено', 'з обліку', (m) => d.future[m]!.paid)}
             {futureRow('З них ще не закрито', 'рахунки до оплати + постійні витрати', (m) => d.future[m]!.unpaid, true)}
             {sec('Інвестиційна діяльність')}
-            {INVEST_LINES.map(base)}
+            {INVEST_LINES.map((k) => base(k))}
+            {own('invest')}
             {sec('Рух грошей')}
             <tr className="fa calc">
               <th>
@@ -344,6 +439,8 @@ export function PnlTab() {
         співпраці, рекламація, кредити, оборотні кошти. Операції з рядком «не в P&L» (обмін коштів, зведення) рахуються лише в грошовому потоці й залишку.
         Факт, вписаний вручну, замінює порахований у P&L (рядки, виручка, результат), але не змінює грошовий потік і залишок — вони завжди з обліку.
         Щоб повернути пораховану суму, очистіть клітинку.
+        «+ Стаття» додає свій рядок: план і факт у ньому вписуються вручну (без мінуса — знак визначає тип статті). Свої статті операційної діяльності
+        входять у результат; у грошовий потік і залишок не потрапляють.
         «Майбутні витрати закриті» — частина витрат на замовлення з обліку: факт витрат показується без неї, виручка рахується з обома.
         Майбутні витрати: «ще не закрито» — залишки з «Рахунків до оплати» (за місяцем строку; без строку — поточний місяць) і несплачені щомісячні /
         щотижневі постійні витрати; реєстр платежів сюди не додається.

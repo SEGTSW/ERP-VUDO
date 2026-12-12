@@ -17,6 +17,7 @@ import { clientsRouter } from './routes/clients.js';
 import { ordersRouter } from './routes/orders.js';
 import { filesRouter } from './routes/files.js';
 import { planRouter } from './routes/plan.js';
+import { planRowsRouter } from './routes/planRows.js';
 import { issuesRouter } from './routes/issues.js';
 import { stockRouter } from './routes/stock.js';
 import { financeRouter } from './routes/finance.js';
@@ -86,6 +87,7 @@ export function createApp() {
   api.use(clientsRouter);
   api.use(ordersRouter);
   api.use(filesRouter);
+  api.use(planRowsRouter);
   api.use(planRouter);
   api.use(calendarRouter);
   api.use(issuesRouter);

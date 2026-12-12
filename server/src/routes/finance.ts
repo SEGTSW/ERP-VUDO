@@ -16,7 +16,7 @@ import { balances, cashRows, loadArticles, orderFacts, type CashRow } from '../f
 import { fetchOrder, ownerFigures, compute } from '../orders/repo.js';
 import { opexInfo } from '../finance/opex.js';
 import { BEFORE_MONTH, importCash, importPnl, loadWorkbook, parseCashSheet, parsePnlSheet } from '../finance/import.js';
-import { FIXED_PERIODS, FUTURE_CLOSED, FUTURE_CLOSED_LABEL, OPEX_LINES, perMonth, planSigned, type PnlLine } from '@vudo/shared';
+import { FIXED_PERIODS, FUTURE_CLOSED, FUTURE_CLOSED_LABEL, OPEX_LINES, customKey, customSigned, isCustomKey, perMonth, planSigned, type CustomLine, type PnlLine } from '@vudo/shared';
 
 export const financeRouter = Router();
 financeRouter.use('/finance', requireOwner);
@@ -495,6 +495,7 @@ financeRouter.get('/finance/pnl', async (req, res) => {
     future,
     futureClosed,
     overrides,
+    custom: await customLines(pool),
     fixed: fixed.rows.map(({ month, note }) => ({ month, note })),
     before: before0,
     notes: notes.rows,
@@ -504,17 +505,87 @@ financeRouter.get('/finance/pnl', async (req, res) => {
   });
 });
 
+/* ---------- Свої статті P&L ---------- */
+
+async function customLines(db: pg.Pool | pg.PoolClient): Promise<CustomLine[]> {
+  const r = await db.query<{ id: number; name: string; section: 'opex' | 'invest'; kind: 'out' | 'in' }>(
+    'SELECT id::int AS id, name, section, kind FROM pnl_custom_lines ORDER BY id',
+  );
+  return r.rows.map((x) => ({ ...x, key: customKey(x.id) }));
+}
+
+/** Рядок P&L з запиту: стандартний або своя стаття ('u<id>', має існувати). */
+const lineKey = (extra: string[] = []) =>
+  z.string().refine((l) => isCustomKey(l) || [...extra, ...PNL_LINES.map((x) => x[0] as string).filter((x) => x !== 'none')].includes(l), 'Невідомий рядок P&L.');
+
+async function customOf(c: pg.PoolClient, line: string): Promise<CustomLine | null> {
+  if (!isCustomKey(line)) return null;
+  const x = (await customLines(c)).find((l) => l.key === line);
+  if (!x) throw notFound('Статтю не знайдено — можливо, її вже видалено.');
+  return x;
+}
+
+const customSchema = z.object({
+  name: z.string().trim().min(1, 'Вкажіть назву статті.').max(100),
+  section: z.enum(['opex', 'invest']),
+  kind: z.enum(['out', 'in']),
+});
+const SECTION_LABEL = { opex: 'операційна', invest: 'інвестиційна' } as const;
+const KIND_LABEL = { out: 'витрата', in: 'надходження' } as const;
+
+financeRouter.post('/finance/pnl/lines', async (req, res) => {
+  const b = customSchema.parse(req.body);
+  const u = me(req);
+  const line = await tx(async (c) => {
+    const r = await c.query<{ id: number }>('INSERT INTO pnl_custom_lines (name, section, kind, created_by) VALUES ($1, $2, $3, $4) RETURNING id::int AS id', [
+      b.name, b.section, b.kind, u.id,
+    ]);
+    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `P&L: додано статтю «${b.name}» (${SECTION_LABEL[b.section]}, ${KIND_LABEL[b.kind]})` });
+    return { id: r.rows[0]!.id, key: customKey(r.rows[0]!.id), ...b };
+  });
+  res.status(201).json(line);
+});
+
+financeRouter.patch('/finance/pnl/lines/:id', async (req, res) => {
+  const id = z.coerce.number().int().positive().parse(req.params.id);
+  const b = customSchema.pick({ name: true }).parse(req.body);
+  const u = me(req);
+  await tx(async (c) => {
+    const cur = await customOf(c, customKey(id));
+    if (cur!.name === b.name) return;
+    await c.query('UPDATE pnl_custom_lines SET name = $2 WHERE id = $1', [id, b.name]);
+    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `P&L: стаття «${cur!.name}» → «${b.name}»` });
+  });
+  res.json({ ok: true });
+});
+
+/** Видалити свою статтю разом з її планом, фактом і примітками. */
+financeRouter.delete('/finance/pnl/lines/:id', async (req, res) => {
+  const id = z.coerce.number().int().positive().parse(req.params.id);
+  const u = me(req);
+  await tx(async (c) => {
+    const cur = await customOf(c, customKey(id));
+    for (const t of ['pnl_plan', 'pnl_override', 'pnl_notes']) await c.query(`DELETE FROM ${t} WHERE line = $1`, [cur!.key]);
+    await c.query('DELETE FROM pnl_custom_lines WHERE id = $1', [id]);
+    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `P&L: видалено статтю «${cur!.name}» з усіма сумами` });
+  });
+  res.json({ ok: true });
+});
+
 financeRouter.put('/finance/pnl/plan', async (req, res) => {
   const b = z
     .object({
       month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-      line: z.enum([FUTURE_CLOSED, ...PNL_LINES.map((l) => l[0] as string).filter((l) => l !== 'none')]),
+      line: lineKey([FUTURE_CLOSED]),
       amount: z.number().min(-1_000_000_000).max(1_000_000_000).nullable(),
     })
     .parse(req.body);
   if (b.line === FUTURE_CLOSED && b.amount != null && b.amount < 0) throw badRequest('Вкажіть суму без мінуса.');
   const u = me(req);
   await tx(async (c) => {
+    const cl = await customOf(c, b.line);
+    // свої статті: план зберігається без знака, як і у стандартних витратах
+    if (cl && b.amount != null) b.amount = Math.abs(b.amount);
     const r = await c.query<{ amount: number }>('SELECT amount FROM pnl_plan WHERE month = $1 AND line = $2 FOR UPDATE', [b.month, b.line]);
     const old = r.rows[0]?.amount ?? null;
     if (old === b.amount) return;
@@ -527,7 +598,7 @@ financeRouter.put('/finance/pnl/plan', async (req, res) => {
       );
     }
     const v = (x: number | null) => (x == null ? '—' : money(x));
-    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `${b.line === FUTURE_CLOSED ? `P&L ${b.month} · ${FUTURE_CLOSED_LABEL}` : `P&L план ${b.month} · ${lineLabel(b.line)}`}: ${v(old)} → ${v(b.amount)}` });
+    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `${b.line === FUTURE_CLOSED ? `P&L ${b.month} · ${FUTURE_CLOSED_LABEL}` : `P&L план ${b.month} · ${cl ? cl.name : lineLabel(b.line)}`}: ${v(old)} → ${v(b.amount)}` });
   });
   res.json({ ok: true });
 });
@@ -537,13 +608,15 @@ financeRouter.put('/finance/pnl/fact', async (req, res) => {
   const b = z
     .object({
       month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
-      line: z.enum(PNL_LINES.map((l) => l[0] as string).filter((l) => l !== 'none') as [string, ...string[]]),
+      line: lineKey(),
       amount: z.number().min(-1_000_000_000).max(1_000_000_000).nullable(),
     })
     .parse(req.body);
-  const amount = b.amount == null ? null : Math.round(planSigned(b.line as PnlLine, b.amount) * 100) / 100;
   const u = me(req);
   await tx(async (c) => {
+    const cl = await customOf(c, b.line);
+    const sign = (x: number) => (cl ? customSigned(cl.kind, x) : planSigned(b.line as PnlLine, x));
+    const amount = b.amount == null ? null : Math.round(sign(b.amount) * 100) / 100;
     const r = await c.query<{ amount: number }>('SELECT amount FROM pnl_override WHERE month = $1 AND line = $2 FOR UPDATE', [b.month, b.line]);
     const old = r.rows[0]?.amount ?? null;
     if (old === amount) return;
@@ -555,7 +628,7 @@ financeRouter.put('/finance/pnl/fact', async (req, res) => {
         [b.month, b.line, amount, u.id],
       );
     const v = (x: number | null) => (x == null ? 'пораховано' : moneyKop(x));
-    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `P&L факт ${b.month} · ${lineLabel(b.line)}: ${v(old)} → ${v(amount)}` });
+    await writeLog(c, { userId: u.id, folder: 'fin', finScope: 'report', text: `P&L факт ${b.month} · ${cl ? cl.name : lineLabel(b.line)}: ${v(old)} → ${v(amount)}` });
   });
   res.json({ ok: true });
 });
