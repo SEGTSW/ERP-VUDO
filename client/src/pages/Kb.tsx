@@ -199,6 +199,11 @@ function Article({ id, onBack, onEdit, editModal }: { id: number; onBack: () => 
     onSuccess: () => (refresh(), toast('Файл додано')),
     onError: (e) => toast(errorText(e), true),
   });
+  const removeFile = useMutation({
+    mutationFn: (fileId: number) => api.del(`/kb-files/${fileId}`),
+    onSuccess: () => (refresh(), toast('Файл видалено')),
+    onError: (e) => toast(errorText(e), true),
+  });
   const a = q.data;
   return (
     <>
@@ -243,15 +248,22 @@ function Article({ id, onBack, onEdit, editModal }: { id: number; onBack: () => 
             {a.files.length ? (
               <div className="list">
                 {a.files.map((f) => (
-                  <a key={f.id} className="li" href={`/api/kb-files/${f.id}`} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>
-                    <div className="m">
-                      {f.name}
-                      <small>
-                        {fmtDate(f.createdAt)} · {f.byName}
-                      </small>
-                    </div>
-                    <small className="num">{mb(f.size)}</small>
-                  </a>
+                  <div key={f.id} className="li" style={{ alignItems: 'center' }}>
+                    <a href={`/api/kb-files/${f.id}`} target="_blank" rel="noreferrer" className="file-a">
+                      <div className="m">
+                        {f.name}
+                        <small>
+                          {fmtDate(f.createdAt)} · {f.byName}
+                        </small>
+                      </div>
+                      <small className="num">{mb(f.size)}</small>
+                    </a>
+                    {office && (
+                      <ConfirmButton className="mini" confirmText="Видалити?" disabled={removeFile.isPending} onConfirm={() => removeFile.mutate(f.id)}>
+                        ✕
+                      </ConfirmButton>
+                    )}
+                  </div>
                 ))}
               </div>
             ) : (

@@ -221,3 +221,22 @@ kbRouter.get('/kb-files/:id', async (req, res) => {
     if (err && !res.headersSent) res.status(404).json({ error: 'Файл відсутній у сховищі.' });
   });
 });
+
+kbRouter.delete('/kb-files/:id', requireOffice, async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) throw notFound();
+  const u = me(req);
+  const key = await tx(async (c) => {
+    const r = await c.query<{ name: string; storage_key: string; title: string }>(
+      'SELECT f.name, f.storage_key, a.title FROM kb_files f JOIN kb_articles a ON a.id = f.article_id WHERE f.id = $1 FOR UPDATE OF f',
+      [id],
+    );
+    const f = r.rows[0];
+    if (!f) throw notFound('Файл не знайдено.');
+    await c.query('DELETE FROM kb_files WHERE id = $1', [id]);
+    await writeLog(c, { userId: u.id, folder: 'other', text: `База знань: з «${f.title}» видалено файл «${f.name}»` });
+    return f.storage_key;
+  });
+  await unlink(path.join(config.uploadDir, key)).catch(() => {});
+  res.json({ ok: true });
+});

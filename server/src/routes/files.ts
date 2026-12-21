@@ -131,3 +131,32 @@ filesRouter.get('/files/:id', async (req, res) => {
   sendStored(res, f);
 });
 
+
+/**
+ * Видалити файл замовлення. Менеджер і власник — будь-який; інші — лише файли, які додали самі.
+ * Фото рекламації, якщо це воно, відвʼязується від рекламації (сама рекламація лишається).
+ */
+filesRouter.delete('/files/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) throw notFound();
+  const u = me(req);
+  const { orderId, key } = await tx(async (c) => {
+    const r = await c.query<{ order_id: number; name: string; storage_key: string; category: Category; created_by: number | null }>(
+      'SELECT order_id, name, storage_key, category, created_by FROM order_files WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+    const f = r.rows[0];
+    if (!f) throw notFound('Файл не знайдено.');
+    if (f.category === 'spec' && !isOffice(u)) throw forbidden();
+    if (!isOffice(u) && f.created_by !== u.id) throw forbidden('Видалити можна лише файл, який ви додали самі.');
+    await c.query('UPDATE issues SET photo_file_id = NULL WHERE photo_file_id = $1', [id]);
+    await c.query('DELETE FROM order_files WHERE id = $1', [id]);
+    await writeLog(c, f.category === 'spec'
+      ? { userId: u.id, orderId: f.order_id, folder: 'fin', finScope: 'pay', text: `Видалено файл «${f.name}» (${CATEGORY_LABEL.spec})` }
+      : { userId: u.id, orderId: f.order_id, folder: 'files', text: `Видалено файл «${f.name}» (${CATEGORY_LABEL[f.category]})` });
+    return { orderId: f.order_id, key: f.storage_key };
+  });
+  await unlink(path.join(config.uploadDir, key)).catch(() => {});
+  const o = (await fetchOrder(pool, orderId))!;
+  res.json(isOffice(u) ? await officeCard(pool, o, await getSettings(pool), u) : await execCard(pool, o, u));
+});

@@ -3,6 +3,8 @@ import { FILE_EXTENSIONS, MAX_FILE_MB, fmtDate } from '@vudo/shared';
 import { api } from '../../api';
 import type { OrderCard, OrderFile } from '../../types';
 import { mb } from '../../ui/bits';
+import { ConfirmButton } from '../../ui/common';
+import { useMe } from '../../session';
 import { useToast } from '../../ui/toast';
 import { useOrderAction } from '../hooks';
 
@@ -41,6 +43,7 @@ export function FilesTab({
   isDesign: boolean;
 }) {
   const toast = useToast();
+  const { user } = useMe();
   const input = useRef<HTMLInputElement>(null);
   const cats = CATS.filter(([k]) => (k !== 'design' || isDesign || files.some((f) => f.category === 'design')) && (k !== 'spec' || office));
   const [sel, setSel] = useState<Cat>(cats[0]![0]);
@@ -57,6 +60,7 @@ export function FilesTab({
     },
     (picked) => (picked.length > 1 ? `Додано файлів: ${picked.length}` : 'Файл додано'),
   );
+  const remove = useOrderAction(id, (fileId: number) => api.del<OrderCard>(`/files/${fileId}`), 'Файл видалено');
 
   function pick(list: FileList | null) {
     if (!list?.length) return;
@@ -93,18 +97,25 @@ export function FilesTab({
         {list.length ? (
           <div className="list">
             {list.map((f) => (
-              <a key={f.id} className="li" href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" style={{ color: 'inherit', textDecoration: 'none' }}>
-                <div className="m">
-                  {f.name}
-                  <small>
-                    {fmtDate(f.createdAt)} · {f.byName}
-                  </small>
-                </div>
-                {f.mime?.startsWith('image/') && f.mime !== 'image/svg+xml' && (
-                  <img src={`/api/files/${f.id}`} alt="" loading="lazy" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 6 }} />
+              <div key={f.id} className="li" style={{ alignItems: 'center' }}>
+                <a href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="file-a">
+                  <div className="m">
+                    {f.name}
+                    <small>
+                      {fmtDate(f.createdAt)} · {f.byName}
+                    </small>
+                  </div>
+                  {f.mime?.startsWith('image/') && f.mime !== 'image/svg+xml' && (
+                    <img src={`/api/files/${f.id}`} alt="" loading="lazy" style={{ width: 48, height: 48, objectFit: 'cover', borderRadius: 6 }} />
+                  )}
+                  <small className="num">{mb(f.size)}</small>
+                </a>
+                {(office || (f.createdBy != null && f.createdBy === user?.id)) && (
+                  <ConfirmButton className="mini" confirmText="Видалити?" disabled={remove.isPending} onConfirm={() => remove.mutate(f.id)}>
+                    ✕
+                  </ConfirmButton>
                 )}
-                <small className="num">{mb(f.size)}</small>
-              </a>
+              </div>
             ))}
           </div>
         ) : (

@@ -60,6 +60,10 @@ describe('база знань (12Б)', () => {
     expect(up.status).toBe(201);
     const fid = (await r.get(`/api/kb/${pub}`)).body.files[0].id;
     expect((await r.get(`/api/kb-files/${fid}`)).status).toBe(200);
+    expect((await r.del(`/api/kb-files/${fid}`)).status).toBe(403);
+    expect((await m.del(`/api/kb-files/${fid}`)).status).toBe(200);
+    expect((await r.get(`/api/kb/${pub}`)).body.files).toEqual([]);
+    expect(await logTexts()).toContain('База знань: з «Стандарти спілкування» видалено файл «стандарти.pdf»');
     expect((await m.agent.delete(`/api/kb/${off}`).set('X-VUDO', '1')).status).toBe(200);
   });
 });

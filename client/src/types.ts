@@ -136,6 +136,7 @@ export interface OrderFile {
   size: number;
   mime: string | null;
   createdAt: string;
+  createdBy: number | null;
   byName: string | null;
 }
 

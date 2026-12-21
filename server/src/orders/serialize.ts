@@ -159,6 +159,7 @@ const fileView = (f: OrderAgg['files'][number]) => ({
   size: f.size,
   mime: f.mime,
   createdAt: f.createdAt,
+  createdBy: f.createdBy,
   byName: f.byName,
 });
 

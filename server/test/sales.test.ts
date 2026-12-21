@@ -339,6 +339,29 @@ describe('коментарі й файли', () => {
     expect(await logTexts()).toContain('Додано файл «фото заміру.jpg» (Інші файли)');
   });
 
+  it('файл можна видалити: свій — виконавець, будь-який — менеджер; spec — лише офіс', async () => {
+    const { ids, m } = await team();
+    const o = await newOrder(m, ids.iryna);
+    const t = await loginAs('taras');
+    const own = (await t.agent.post(`/api/orders/${o.id}/files`).set('X-VUDO', '1').field('category', 'other').attach('files', Buffer.from('a'), 'моє.jpg')).body.files[0].id;
+    const mine = (await m.agent.post(`/api/orders/${o.id}/files`).set('X-VUDO', '1').field('category', 'tz').attach('files', Buffer.from('b'), 'тз.pdf')).body.files[0].id;
+    const spec = (await m.agent.post(`/api/orders/${o.id}/files`).set('X-VUDO', '1').field('category', 'spec').attach('files', Buffer.from('c'), 'кп.pdf')).body.files[0].id;
+
+    expect((await t.del(`/api/files/${mine}`)).status).toBe(403);
+    expect((await t.del(`/api/files/${spec}`)).status).toBe(403);
+    const d = await t.del(`/api/files/${own}`);
+    expect(d.status).toBe(200);
+    expect(d.body.files.map((f: { id: number }) => f.id)).toEqual([mine]);
+    expect((await t.get(`/api/files/${own}`)).status).toBe(404);
+
+    expect((await m.del(`/api/files/${mine}`)).status).toBe(200);
+    const ds = await m.del(`/api/files/${spec}`);
+    expect(ds.status).toBe(200);
+    expect(ds.body.files).toEqual([]);
+    expect((await m.del(`/api/files/${spec}`)).status).toBe(404);
+    expect(await logTexts()).toContain('Видалено файл «моє.jpg» (Інші файли)');
+  });
+
   it('файл у розділі «ТЗ» додає менеджер, а виконавець бачить і відкриває', async () => {
     const { ids, m } = await team();
     const o = await newOrder(m, ids.iryna);
