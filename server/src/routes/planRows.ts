@@ -87,7 +87,7 @@ function fromOrder(o: OrderAgg, names: Map<number, string>) {
     measureDate: o.measureDate ?? stage('Замір'),
     constructorId: ids[0] ?? null,
     constructorName: ids.map((id) => names.get(id)).filter(Boolean).join(', ') || null,
-    constructiveDate: stage('Конструктив', true),
+    constructiveDate: o.constructiveDate ?? stage('Конструктив', true),
     kitDate: o.kitDate ?? stage('Збірка'),
     installDate: o.installDate ?? stage('Монтаж'),
     orderStatus: o.status,

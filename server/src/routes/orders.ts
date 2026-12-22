@@ -237,14 +237,19 @@ const mainSchema = z.object({
   installerIds: z.array(z.number().int().positive()).max(20),
   measureDate: dateOrNull,
   installDate: dateOrNull,
-  readyDate: dateOrNull,
-  // необовʼязкове: без поля — лишається як було
+  // необовʼязкові: без поля — лишається як було
+  readyDate: dateOrNull.optional(),
+  constructiveDate: dateOrNull.optional(),
   kitDate: dateOrNull.optional(),
   delivery: z.number().min(0).max(100_000_000),
   discount: z.number().min(0).max(100_000_000),
   discountType: z.enum(['грн', '%']),
   comment: z.string().trim().max(5000).transform((v) => v || null),
 });
+
+/** Поле не передали — лишається попереднє значення. */
+const keep = <T,>(v: T | undefined, old: T): T => (v === undefined ? old : v);
+const dt = (x: string | null) => x && fmtDate(x);
 
 ordersRouter.patch('/orders/:id', requireOffice, async (req, res) => {
   const id = idOf(req.params.id);
@@ -281,11 +286,11 @@ ordersRouter.patch('/orders/:id', requireOffice, async (req, res) => {
     await c.query(
       `UPDATE orders SET client_id = $2, address = $3, source = $4, designer_id = $5, manager_id = $6, measurer_id = $7,
               constructor_ids = $8, installer_ids = $9, measure_date = $10, install_date = $11, ready_date = $12,
-              delivery = $13, discount = $14, discount_type = $15, comment = $16, kit_date = $17
+              delivery = $13, discount = $14, discount_type = $15, comment = $16, kit_date = $17, constructive_date = $18
         WHERE id = $1`,
       [id, b.clientId, b.address, b.source, designerId, b.managerId, b.measurerId, constructors, installers,
-        b.measureDate, b.installDate, b.readyDate, b.delivery, b.discount, b.discountType, b.comment,
-        b.kitDate === undefined ? o.kitDate : b.kitDate],
+        b.measureDate, b.installDate, keep(b.readyDate, o.readyDate), b.delivery, b.discount, b.discountType, b.comment,
+        keep(b.kitDate, o.kitDate), keep(b.constructiveDate, o.constructiveDate)],
     );
 
     // Журнал: «поле: було → стало». Гроші — окремим записом (папка «Фінанси»).
@@ -305,9 +310,10 @@ ordersRouter.patch('/orders/:id', requireOffice, async (req, res) => {
       diffLine('Конструктори', o.constructorIds.map(nm).join(', '), constructors.map(nm).join(', ')),
       people,
       diffLine('Дата заміру', o.measureDate && fmtDate(o.measureDate), b.measureDate && fmtDate(b.measureDate)),
-      diffLine('Монтаж — обіцяли клієнту', o.installDate && fmtDate(o.installDate), b.installDate && fmtDate(b.installDate)),
-      diffLine('Дата комплектування', o.kitDate && fmtDate(o.kitDate), b.kitDate !== undefined ? b.kitDate && fmtDate(b.kitDate) : o.kitDate && fmtDate(o.kitDate)),
-      diffLine('Готовність (план)', o.readyDate && fmtDate(o.readyDate), b.readyDate && fmtDate(b.readyDate)),
+      diffLine('Дата конструктиву', dt(o.constructiveDate), dt(keep(b.constructiveDate, o.constructiveDate))),
+      diffLine('Дата комплектування', dt(o.kitDate), dt(keep(b.kitDate, o.kitDate))),
+      diffLine('Дата монтажу', dt(o.installDate), dt(b.installDate)),
+      diffLine('Готовність (план)', dt(o.readyDate), dt(keep(b.readyDate, o.readyDate))),
       diffLine('Коментар', o.comment, b.comment),
     ].filter((x): x is string => !!x);
     const moneyCh = [

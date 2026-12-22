@@ -62,8 +62,8 @@ export function ExecInfoTab({ o }: { o: ExecCard }) {
           <Row label="Менеджер">{o.managerName}</Row>
           <Row label="Що хоче клієнт / коментар">{o.comment}</Row>
           <Row label="Замір">{join(o.measureDate && fmtDate(o.measureDate), o.measurerName)}</Row>
+          <Row label="Конструктив">{o.constructiveDate && fmtDate(o.constructiveDate)}</Row>
           <Row label="Комплектування">{o.kitDate && fmtDate(o.kitDate)}</Row>
-          <Row label="Плановий термін готовності">{o.readyDate && fmtDate(o.readyDate)}</Row>
           <Row label="Монтаж">{join(o.installDate && fmtDate(o.installDate), o.installerNames.join(', '))}</Row>
         </div>
       </div>

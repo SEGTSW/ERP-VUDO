@@ -1,5 +1,5 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
-import { addDays, kyivToday } from '@vudo/shared';
+import { addDays, fmtDate, kyivToday } from '@vudo/shared';
 import { pool } from '../src/db.js';
 import { loginAs, logTexts, makeUser, resetDb } from './helpers.js';
 
@@ -310,20 +310,22 @@ describe('планування — календар обʼєктів', () => {
     // дата комплектування з картки замовлення важливіша за етап «Збірка»
     const card = (await m.get(`/api/orders/${o.id}`)).body;
     const kit = addDays(today, 18);
+    const constr = addDays(today, 12);
     const save = await m.patch(`/api/orders/${o.id}`, {
       clientId: card.client.id, address: card.address, source: card.source, designerId: null, managerId: ids.iryna, measurerId: ids.taras,
-      constructorIds: [], installerIds: [], measureDate: d, installDate: null, readyDate: null, kitDate: kit,
+      constructorIds: [], installerIds: [], measureDate: d, installDate: null, readyDate: null, kitDate: kit, constructiveDate: constr,
       delivery: 0, discount: 0, discountType: 'грн', comment: '',
     });
     expect(save.status, JSON.stringify(save.body)).toBe(200);
-    expect((await m.get(`/api/orders/${o.id}`)).body.kitDate).toBe(kit);
-    expect((await m.get('/api/plan')).body.rows[0]).toMatchObject({ kitDate: kit, constructorName: 'Марія Ткач' });
+    expect((await m.get(`/api/orders/${o.id}`)).body).toMatchObject({ kitDate: kit, constructiveDate: constr });
+    expect((await m.get('/api/plan')).body.rows[0]).toMatchObject({ kitDate: kit, constructiveDate: constr, constructorName: 'Марія Ткач' });
+    expect((await logTexts()).some((t) => t.includes(`Дата конструктиву: — → ${fmtDate(constr)}`))).toBe(true);
     // без поля kitDate дата не скидається
     await m.patch(`/api/orders/${o.id}`, {
       clientId: card.client.id, address: card.address, source: card.source, designerId: null, managerId: ids.iryna, measurerId: ids.taras,
       constructorIds: [], installerIds: [], measureDate: d, installDate: null, readyDate: null, delivery: 0, discount: 0, discountType: 'грн', comment: '',
     });
-    expect((await m.get(`/api/orders/${o.id}`)).body.kitDate).toBe(kit);
+    expect((await m.get(`/api/orders/${o.id}`)).body).toMatchObject({ kitDate: kit, constructiveDate: constr });
 
     // примітка й місяць — так; обʼєкт, дати, видалення — ні
     expect((await m.patch(`/api/plan/rows/${row.id}`, { note: 'ключі у консьєржа', month: '2027-01' })).status).toBe(200);

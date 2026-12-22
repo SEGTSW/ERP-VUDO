@@ -21,9 +21,9 @@ type Form = {
   constructorIds: number[];
   installerIds: number[];
   measureDate: string;
-  installDate: string;
+  constructiveDate: string;
   kitDate: string;
-  readyDate: string;
+  installDate: string;
   delivery: string;
   discount: string;
   discountType: 'грн' | '%';
@@ -40,9 +40,9 @@ const fromCard = (o: OfficeCard): Form => ({
   constructorIds: o.constructorIds,
   installerIds: o.installerIds,
   measureDate: o.measureDate ?? '',
-  installDate: o.installDate ?? '',
+  constructiveDate: o.constructiveDate ?? '',
   kitDate: o.kitDate ?? '',
-  readyDate: o.readyDate ?? '',
+  installDate: o.installDate ?? '',
   delivery: o.delivery ? String(o.delivery) : '',
   discount: o.discount ? String(o.discount) : '',
   discountType: o.discountType,
@@ -186,14 +186,22 @@ export function MainTab({ o }: { o: OfficeCard }) {
             <MultiPick people={people} role="Монтажник" value={f.installerIds} onChange={(v) => setF({ ...f, installerIds: v })} />
           </div>
         </div>
-        <H t="Дати" />
+        <H t={o.contractDate ? `Дати · договір від ${fmtDate(o.contractDate)}` : 'Дати'} />
         <div className="fgrid g4">
           <label className="f">
             Дата заміру
             <input type="date" value={f.measureDate} onChange={(e) => setF({ ...f, measureDate: e.target.value })} />
           </label>
           <label className="f">
-            Монтаж — обіцяли клієнту
+            Дата конструктиву
+            <input type="date" value={f.constructiveDate} onChange={(e) => setF({ ...f, constructiveDate: e.target.value })} />
+          </label>
+          <label className="f">
+            Дата комплектування
+            <input type="date" value={f.kitDate} onChange={(e) => setF({ ...f, kitDate: e.target.value })} />
+          </label>
+          <label className="f">
+            Дата монтажу
             <input type="date" value={f.installDate} onChange={(e) => setF({ ...f, installDate: e.target.value })} />
             {o.planInstall && (
               <span className={`fh ${lateBy ? 'debt' : ''}`}>
@@ -201,18 +209,6 @@ export function MainTab({ o }: { o: OfficeCard }) {
                 {lateBy ? ` · не встигаємо на ${lateBy} дн.` : ''}
               </span>
             )}
-          </label>
-          <label className="f">
-            Дата комплектування
-            <input type="date" value={f.kitDate} onChange={(e) => setF({ ...f, kitDate: e.target.value })} />
-          </label>
-          <label className="f">
-            Готовність (план)
-            <input type="date" value={f.readyDate} onChange={(e) => setF({ ...f, readyDate: e.target.value })} />
-          </label>
-          <label className="f">
-            Дата договору
-            <input value={fmtDate(o.contractDate)} disabled />
           </label>
         </div>
         <H t="Гроші" />
