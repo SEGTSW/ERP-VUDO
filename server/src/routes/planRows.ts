@@ -3,7 +3,7 @@
  * з датами заміру, конструктиву, комплектування і монтажу. Бачать усі з доступом до розділу,
  * змінюють менеджер і власник. Сум тут немає.
  *
- * Кожне замовлення від статусу «Замір» (не архів, не Відмова) має свій рядок — він створюється сам.
+ * Кожне замовлення від статусу «Замір» або з будь-якою з чотирьох дат (не архів, не Відмова) має свій рядок — він створюється сам.
  * Обʼєкт, замовник, вироби і конструктор такого рядка беруться із замовлення. Чотири дати (замір, конструктив,
  * комплектування, монтаж) — це ті самі поля замовлення: їх можна змінити і тут, і в картці. Ще в рядку — примітка
  * і місяць. Вільні рядки (без замовлення) заповнюються вручну.
@@ -76,8 +76,9 @@ const SELECT = `SELECT r.id, r.object, r.client, r.items,
     to_char(r.install_date, 'YYYY-MM-DD') AS "installDate", r.month, r.order_id AS "orderId", o.num AS "orderNum", r.note
   FROM plan_rows r LEFT JOIN users u ON u.id = r.constructor_id LEFT JOIN orders o ON o.id = r.order_id`;
 
-/** Замовлення в календарі: від «Замір» (не звернення і не прорахунок), не архів, не Відмова. */
-const ORDER_IN_PLAN = `NOT o.archived AND o.status <> '${REFUSAL}' AND o.status <> ALL(ARRAY['${STATUSES[0]}', '${STATUSES[1]}'])`;
+/** Замовлення в календарі: не архів, не Відмова; від «Замір» — або раніше, якщо вже проставлено якусь із дат. */
+const ORDER_IN_PLAN = `NOT o.archived AND o.status <> '${REFUSAL}' AND (o.status <> ALL(ARRAY['${STATUSES[0]}', '${STATUSES[1]}'])
+  OR COALESCE(o.measure_date, o.constructive_date, o.kit_date, o.install_date) IS NOT NULL)`;
 
 type OutRow = Record<string, unknown> & { orderId: number | null; constructorId: number | null };
 

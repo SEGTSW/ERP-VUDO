@@ -349,6 +349,19 @@ describe('планування — календар обʼєктів', () => {
     expect((await t.patch(`/api/plan/rows/${row.id}`, { installDate: today })).status).toBe(403);
   });
 
+  it('замовлення до «Замір» зʼявляється в календарі, щойно в ньому проставили дату', async () => {
+    const { ids, m, o } = await setup();
+    expect((await m.get('/api/plan')).body.rows).toHaveLength(0);
+    const card = (await m.get(`/api/orders/${o.id}`)).body;
+    const inst = addDays(today, 30);
+    const save = await m.patch(`/api/orders/${o.id}`, {
+      clientId: card.client.id, address: 'Буча', source: card.source, designerId: null, managerId: ids.iryna, measurerId: null,
+      constructorIds: [], installerIds: [], measureDate: null, installDate: inst, delivery: 0, discount: 0, discountType: 'грн', comment: '',
+    });
+    expect(save.status, JSON.stringify(save.body)).toBe(200);
+    expect((await m.get('/api/plan')).body.rows).toMatchObject([{ orderId: o.id, object: 'Буча', installDate: inst, orderStatus: 'Звернення' }]);
+  });
+
   it('архівне замовлення і Відмова в календарі не показуються', async () => {
     const { ids, m, o } = await setup();
     await m.post(`/api/orders/${o.id}/status`, { to: 'Прорахунок', mode: 'step' });
