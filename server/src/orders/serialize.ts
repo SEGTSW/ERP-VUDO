@@ -128,7 +128,7 @@ export function execList(orders: OrderAgg[], me: User) {
 
 async function comments(db: Db, orderId: number) {
   const r = await db.query(
-    `SELECT c.id, c.text, c.created_at AS "createdAt", u.name AS "byName"
+    `SELECT c.id, c.text, c.created_at AS "createdAt", c.created_by AS "createdBy", u.name AS "byName"
        FROM order_comments c LEFT JOIN users u ON u.id = c.created_by WHERE c.order_id = $1 ORDER BY c.id DESC`,
     [orderId],
   );

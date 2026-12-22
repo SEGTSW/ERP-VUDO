@@ -144,6 +144,7 @@ export interface OrderComment {
   id: number;
   text: string;
   createdAt: string;
+  createdBy: number | null;
   byName: string | null;
 }
 

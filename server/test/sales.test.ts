@@ -339,6 +339,21 @@ describe('коментарі й файли', () => {
     expect(await logTexts()).toContain('Додано файл «фото заміру.jpg» (Інші файли)');
   });
 
+  it('коментар видаляє автор або менеджер; чужий виконавець — ні', async () => {
+    const { ids, m } = await team();
+    const o = await newOrder(m, ids.iryna);
+    const t = await loginAs('taras');
+    const own = (await t.post(`/api/orders/${o.id}/comments`, { text: 'мій' })).body.comments[0].id;
+    const mgr = (await m.post(`/api/orders/${o.id}/comments`, { text: 'менеджера' })).body.comments[0].id;
+    expect((await t.del(`/api/orders/${o.id}/comments/${mgr}`)).status).toBe(403);
+    const d = await t.del(`/api/orders/${o.id}/comments/${own}`);
+    expect(d.status).toBe(200);
+    expect(d.body.comments.map((c: { id: number }) => c.id)).toEqual([mgr]);
+    expect((await m.del(`/api/orders/${o.id}/comments/${mgr}`)).body.comments).toEqual([]);
+    expect((await m.del(`/api/orders/${o.id}/comments/${mgr}`)).status).toBe(404);
+    expect(await logTexts()).toContain('Видалено коментар: мій');
+  });
+
   it('файл можна видалити: свій — виконавець, будь-який — менеджер; spec — лише офіс', async () => {
     const { ids, m } = await team();
     const o = await newOrder(m, ids.iryna);

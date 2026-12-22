@@ -1,14 +1,19 @@
 import { useState } from 'react';
-import { fmtDateTime } from '@vudo/shared';
+import { fmtDateTime, isOffice } from '@vudo/shared';
 import { api } from '../../api';
 import type { OrderCard, OrderComment } from '../../types';
 import { useToast } from '../../ui/toast';
+import { ConfirmButton } from '../../ui/common';
+import { useMe } from '../../session';
 import { useOrderAction } from '../hooks';
 
 export function CommentsTab({ id, comments }: { id: number; comments: OrderComment[] }) {
   const toast = useToast();
   const [text, setText] = useState('');
   const add = useOrderAction(id, (t: string) => api.post<OrderCard>(`/orders/${id}/comments`, { text: t }), 'Коментар додано');
+  const remove = useOrderAction(id, (cid: number) => api.del<OrderCard>(`/orders/${id}/comments/${cid}`), 'Коментар видалено');
+  const { user } = useMe();
+  const office = isOffice(user);
   return (
     <form
       className="sec"
@@ -37,6 +42,11 @@ export function CommentsTab({ id, comments }: { id: number; comments: OrderComme
                 {c.byName} · {fmtDateTime(c.createdAt)}
               </small>
             </div>
+            {(office || (c.createdBy != null && c.createdBy === user?.id)) && (
+              <ConfirmButton className="mini" confirmText="Видалити?" disabled={remove.isPending} onConfirm={() => remove.mutate(c.id)}>
+                ✕
+              </ConfirmButton>
+            )}
           </div>
         ))}
       </div>

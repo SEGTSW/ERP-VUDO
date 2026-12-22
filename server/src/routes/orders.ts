@@ -18,7 +18,7 @@ import {
 } from '@vudo/shared';
 import type pg from 'pg';
 import { pool, tx } from '../db.js';
-import { badRequest, notFound } from '../errors.js';
+import { badRequest, forbidden, notFound } from '../errors.js';
 import { me, requireOffice, requireOwner } from '../auth/middleware.js';
 import { unlink } from 'node:fs/promises';
 import path from 'node:path';
@@ -589,5 +589,22 @@ ordersRouter.post('/orders/:id/comments', async (req, res) => {
     await writeLog(c, { userId: u.id, orderId: id, folder: 'files', text: `Коментар: ${text.length > 80 ? `${text.slice(0, 80)}…` : text}` });
   });
   res.status(201).json(await card(req, id));
+});
+
+/** Видалити коментар: менеджер і власник — будь-який, інші — лише свій. */
+ordersRouter.delete('/orders/:id/comments/:cid', async (req, res) => {
+  const id = idOf(req.params.id);
+  const cid = idOf(req.params.cid);
+  const u = me(req);
+  await tx(async (c) => {
+    await lockOrder(c, id);
+    const r = await c.query<{ text: string; created_by: number | null }>('SELECT text, created_by FROM order_comments WHERE id = $1 AND order_id = $2', [cid, id]);
+    const cm = r.rows[0];
+    if (!cm) throw notFound('Коментар не знайдено.');
+    if (!isOffice(u) && cm.created_by !== u.id) throw forbidden('Видалити можна лише свій коментар.');
+    await c.query('DELETE FROM order_comments WHERE id = $1', [cid]);
+    await writeLog(c, { userId: u.id, orderId: id, folder: 'files', text: `Видалено коментар: ${cm.text.length > 80 ? `${cm.text.slice(0, 80)}…` : cm.text}` });
+  });
+  res.json(await card(req, id));
 });
 
