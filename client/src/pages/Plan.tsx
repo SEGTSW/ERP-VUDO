@@ -13,7 +13,7 @@ interface PlanRow extends PlanRowLite {
   constructorName: string | null;
   orderNum: string | null;
   orderStatus?: string;
-  /** Рядок замовлення: обʼєкт, вироби, конструктор і дати — із замовлення */
+  /** Рядок замовлення: обʼєкт, вироби, конструктор — із замовлення; дати — ті самі, що в замовленні */
   fromOrder: boolean;
   note: string;
 }
@@ -64,7 +64,15 @@ export function Plan() {
     refresh();
   };
   const add = useMutation({ mutationFn: (b: Patch) => api.post('/plan/rows', b), onSuccess: refresh, onError });
-  const patch = useMutation({ mutationFn: (v: { id: number; b: Patch }) => api.patch(`/plan/rows/${v.id}`, v.b), onSuccess: refresh, onError });
+  const patch = useMutation({
+    mutationFn: (v: { id: number; b: Patch }) => api.patch(`/plan/rows/${v.id}`, v.b),
+    onSuccess: () => {
+      refresh();
+      // дати рядка замовлення — це дати самого замовлення
+      for (const k of ['order', 'orders', 'myday', 'log']) void qc.invalidateQueries({ queryKey: [k] });
+    },
+    onError,
+  });
   const remove = useMutation({ mutationFn: (id: number) => api.del(`/plan/rows/${id}`), onSuccess: () => (refresh(), toast('Рядок видалено')), onError });
 
   const d = q.data;
@@ -99,8 +107,8 @@ export function Plan() {
   const stats = planStats(rows, yr);
 
   const save = (r: PlanRow, b: Patch) => patch.mutate({ id: r.id, b });
-  // у рядку замовлення змінюються лише примітка і місяць — решта із замовлення
-  const can = (r: PlanRow, k: string) => edit && (!r.fromOrder || k === 'note');
+  // у рядку замовлення змінюються примітка, місяць і дати (дати пишуться в саме замовлення); решта — у картці замовлення
+  const can = (r: PlanRow, k: string) => edit && (!r.fromOrder || k === 'note' || DATES.some((d) => d[0] === k));
   const text = (r: PlanRow, k: 'object' | 'client' | 'items' | 'note', list?: string) =>
     can(r, k) ? (
       <input
@@ -311,9 +319,9 @@ export function Plan() {
             </table>
           </div>
           <p className="muted" style={{ fontSize: 12, marginTop: 8 }}>
-            Кожне замовлення від статусу «Замір» потрапляє сюди саме: обʼєкт, замовник, вироби, конструктор і дати беруться із замовлення (дати заміру,
-            комплектування й монтажу — з картки, а поки там порожньо — з етапів вкладки «План»; конструктив — з етапу «Конструктив») і змінюються там. Тут для замовлення —
-            лише примітка і місяць. «Вільний рядок» — для обʼєктів поза замовленнями. Рядки з однаковою назвою обʼєкта мають один номер. Рядок стоїть у
+            Кожне замовлення від статусу «Замір» потрапляє сюди саме: обʼєкт, замовник, вироби і конструктор беруться із замовлення. Дати заміру,
+            конструктиву, комплектування й монтажу — ті самі, що в картці замовлення (вкладка «Загальне»): змінюються і тут, і там. Ще для замовлення тут —
+            примітка і місяць. «Вільний рядок» — для обʼєктів поза замовленнями. Рядки з однаковою назвою обʼєкта мають один номер. Рядок стоїть у
             місяці дати монтажу (поки її немає — останньої відомої дати), або в місяці, вибраному вручну.
           </p>
         </>

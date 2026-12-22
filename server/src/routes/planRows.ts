@@ -4,17 +4,20 @@
  * змінюють менеджер і власник. Сум тут немає.
  *
  * Кожне замовлення від статусу «Замір» (не архів, не Відмова) має свій рядок — він створюється сам.
- * Обʼєкт, замовник, вироби, конструктор і дати такого рядка беруться із замовлення і змінюються в картці
- * замовлення; у самому рядку — лише примітка і місяць. Вільні рядки (без замовлення) заповнюються вручну.
+ * Обʼєкт, замовник, вироби і конструктор такого рядка беруться із замовлення. Чотири дати (замір, конструктив,
+ * комплектування, монтаж) — це ті самі поля замовлення: їх можна змінити і тут, і в картці. Ще в рядку — примітка
+ * і місяць. Вільні рядки (без замовлення) заповнюються вручну.
  */
 import { Router } from 'express';
 import { z } from 'zod';
-import { REFUSAL, STATUSES, isOffice, kyivToday } from '@vudo/shared';
-import { pool } from '../db.js';
+import { REFUSAL, STATUSES, fmtDate, isOffice, kyivToday } from '@vudo/shared';
+import { pool, tx } from '../db.js';
+import { diffLine, writeLog } from '../audit.js';
+import { syncMeasureTasks } from '../orders/plan.js';
 import { badRequest, notFound } from '../errors.js';
 import { me, requireOffice, requireSection } from '../auth/middleware.js';
 import { checkPerson } from '../orders/people.js';
-import { fetchOrders, taskSchedule, type OrderAgg } from '../orders/repo.js';
+import { fetchOrders, type OrderAgg } from '../orders/repo.js';
 
 export const planRowsRouter = Router();
 
@@ -41,9 +44,18 @@ const rowSchema = z.object({
     .or(z.literal('').transform(() => null)),
   note: text(2000),
 });
-/** У рядку замовлення змінюються лише ці поля — решта береться із замовлення. */
-const ORDER_ROW_FIELDS = new Set<keyof RowInput>(['month', 'note']);
 type RowInput = z.infer<typeof rowSchema>;
+/** У рядку замовлення змінюються лише ці поля рядка… */
+const ORDER_ROW_FIELDS = new Set<keyof RowInput>(['month', 'note']);
+/** …і дати — вони пишуться в саме замовлення (колонка orders, підпис у журналі). */
+const ORDER_DATES = {
+  measureDate: ['measure_date', 'Дата заміру'],
+  constructiveDate: ['constructive_date', 'Дата конструктиву'],
+  kitDate: ['kit_date', 'Дата комплектування'],
+  installDate: ['install_date', 'Дата монтажу'],
+} as const satisfies Partial<Record<keyof RowInput, readonly [string, string]>>;
+type OrderDate = keyof typeof ORDER_DATES;
+const isOrderDate = (k: string): k is OrderDate => k in ORDER_DATES;
 
 const COLS: Record<keyof RowInput, string> = {
   object: 'object',
@@ -69,27 +81,20 @@ const ORDER_IN_PLAN = `NOT o.archived AND o.status <> '${REFUSAL}' AND o.status 
 
 type OutRow = Record<string, unknown> & { orderId: number | null; constructorId: number | null };
 
-/** Дані рядка із замовлення: обʼєкт, замовник, вироби, конструктор(и) і дати етапів. */
+/** Дані рядка із замовлення: обʼєкт, замовник, вироби, конструктор(и) і ті самі дати, що в картці замовлення. */
 function fromOrder(o: OrderAgg, names: Map<number, string>) {
-  const sch = taskSchedule(o);
-  const stage = (st: string, end = false) => {
-    const t = o.tasks.find((x) => x.stage === st);
-    if (!t) return null;
-    const s = sch.get(t.id)!;
-    return s.planned ? (end ? s.last : s.start) : t.startDate;
-  };
   const constr = o.tasks.find((x) => x.stage === 'Конструктив')?.assigneeId;
   const ids = o.constructorIds.length ? o.constructorIds : constr ? [constr] : [];
   return {
     object: o.address?.trim() || `Замовлення №${o.num}`,
     client: o.client.name,
     items: o.items.map((i) => i.name).join(', '),
-    measureDate: o.measureDate ?? stage('Замір'),
+    measureDate: o.measureDate,
     constructorId: ids[0] ?? null,
     constructorName: ids.map((id) => names.get(id)).filter(Boolean).join(', ') || null,
-    constructiveDate: o.constructiveDate ?? stage('Конструктив', true),
-    kitDate: o.kitDate ?? stage('Збірка'),
-    installDate: o.installDate ?? stage('Монтаж'),
+    constructiveDate: o.constructiveDate,
+    kitDate: o.kitDate,
+    installDate: o.installDate,
     orderStatus: o.status,
     fromOrder: true,
   };
@@ -150,9 +155,14 @@ planRowsRouter.patch('/plan/rows/:id', requireOffice, async (req, res) => {
   if (!Number.isSafeInteger(id)) throw notFound();
   const b = rowSchema.partial().parse(req.body);
   const cur = await one(id);
-  const keys = Object.keys(b) as (keyof RowInput)[];
-  if (cur.orderId != null && keys.some((k) => !ORDER_ROW_FIELDS.has(k))) {
-    throw badRequest('Обʼєкт, вироби, конструктор і дати цього рядка беруться із замовлення — змініть їх у картці замовлення.');
+  let keys = Object.keys(b) as (keyof RowInput)[];
+  if (cur.orderId != null) {
+    if (keys.some((k) => !ORDER_ROW_FIELDS.has(k) && !isOrderDate(k))) {
+      throw badRequest('Обʼєкт, вироби і конструктор цього рядка беруться із замовлення — змініть їх у картці замовлення.');
+    }
+    const dates = keys.filter(isOrderDate);
+    if (dates.length) await setOrderDates(cur.orderId, Object.fromEntries(dates.map((k) => [k, b[k] ?? null])), me(req).id);
+    keys = keys.filter((k) => !isOrderDate(k));
   }
   await check(b, cur.constructorId);
   if (keys.length) {
@@ -163,6 +173,26 @@ planRowsRouter.patch('/plan/rows/:id', requireOffice, async (req, res) => {
   }
   res.json(await one(id));
 });
+
+/** Дати замовлення з календаря: ті самі поля, що й у картці (журнал замовлення; дата заміру ставить етап «Замір»). */
+async function setOrderDates(orderId: number, v: Partial<Record<OrderDate, string | null>>, userId: number) {
+  await tx(async (c) => {
+    const r = await c.query<Record<OrderDate, string | null>>(
+      `SELECT ${Object.entries(ORDER_DATES).map(([k, [col]]) => `to_char(${col}, 'YYYY-MM-DD') AS "${k}"`).join(', ')}
+         FROM orders WHERE id = $1 FOR UPDATE`,
+      [orderId],
+    );
+    const o = r.rows[0];
+    if (!o) throw notFound('Замовлення не знайдено.');
+    const ks = (Object.keys(v) as OrderDate[]).filter((k) => (v[k] ?? null) !== o[k]);
+    if (!ks.length) return;
+    await c.query(`UPDATE orders SET ${ks.map((k, i) => `${ORDER_DATES[k][0]} = $${i + 2}`).join(', ')} WHERE id = $1`, [orderId, ...ks.map((k) => v[k] ?? null)]);
+    if (ks.includes('measureDate')) await syncMeasureTasks(c, orderId, v.measureDate ?? null);
+    const dt = (x: string | null | undefined) => x && fmtDate(x);
+    const lines = ks.map((k) => diffLine(ORDER_DATES[k][1], dt(o[k]), dt(v[k]))).filter(Boolean);
+    await writeLog(c, { userId, orderId, folder: 'order', text: `Змінено в календарі обʼєктів. ${lines.join('; ')}` });
+  });
+}
 
 planRowsRouter.delete('/plan/rows/:id', requireOffice, async (req, res) => {
   const id = Number(req.params.id);
