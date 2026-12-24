@@ -279,7 +279,7 @@ moneyRouter.get('/money/designers', requireOwner, async (_req, res) => {
       const os = orders.filter((o) => o.designerId === d.id);
       const list = os.map((o) => {
         const c = compute(o, s).calc;
-        return { orderId: o.id, num: o.num, client: o.client.name, status: o.status, contractDate: o.contractDate, bonus: c.partnerBonus, pct: partnerBonusPct(o, s) ?? 0, price: c.price, archived: o.archived };
+        return { orderId: o.id, num: o.num, client: o.client.name, status: o.status, contractDate: o.contractDate, bonus: c.partnerBonus, pct: partnerBonusPct(o, s) ?? 0, price: c.price, base: c.bonusBase, archived: o.archived };
       });
       // (21) Нараховано = Σ бонусів замовлень з договором; винні = нараховано − виплачено
       const signed = list.filter((x) => x.contractDate);

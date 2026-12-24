@@ -473,7 +473,7 @@ interface DesRow {
   paid: number;
   owe: number;
   expected: number;
-  orders: { orderId: number; num: string; client: string; status: string; contractDate: string | null; bonus: number; pct: number; price: number }[];
+  orders: { orderId: number; num: string; client: string; status: string; contractDate: string | null; bonus: number; pct: number; price: number; base: number }[];
   payouts: { id: number; sum: number; method: string; date: string; comment: string | null; byName: string | null }[];
 }
 
@@ -557,7 +557,7 @@ export function DesignersTab() {
                                 <div style={{ textAlign: 'right' }} className="num">
                                   {money(o.bonus)}
                                   <small>
-                                    {o.pct}% від {money(o.price)}
+                                    {o.pct}% від {money(o.base)} (собівартість + націнка)
                                   </small>
                                 </div>
                               </div>

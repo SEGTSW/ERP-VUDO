@@ -89,8 +89,10 @@ export interface OrderCalc {
   avans: number;
   /** (8) */
   cost: number;
-  /** (9) */
+  /** (9) Бонус дизайнера-партнера: % від собівартості з нашою націнкою (без частки дизайнера, доставки і знижки) */
   partnerBonus: number;
+  /** База бонусу партнера: Σ собівартість з нашою націнкою */
+  bonusBase: number;
   designerShares: number;
   /** (10) Дизайнеру (план) */
   designer: number;
@@ -110,7 +112,9 @@ export function calcOrder(o: OrderInput, markupPct: number): OrderCalc {
   const paid = round2(o.payments.reduce((s, p) => s + paymentSign(p.type) * (Number(p.sum) || 0), 0));
   const avans = round2(o.payments.filter((p) => p.type === 'аванс').reduce((s, p) => s + (Number(p.sum) || 0), 0));
   const cost = calcs.reduce((s, c) => s + c.cost, 0);
-  const partnerBonus = o.partnerBonusPct != null ? round2((price * o.partnerBonusPct) / 100) : 0;
+  // Дизайнеру віддаємо саме те, що заклали: % від «собівартість + наша націнка», а не від кінцевої ціни
+  const bonusBase = calcs.reduce((s, c) => s + c.price - c.designerShare, 0);
+  const partnerBonus = o.partnerBonusPct != null ? round2((bonusBase * o.partnerBonusPct) / 100) : 0;
   const designerShares = calcs.reduce((s, c) => s + c.designerShare, 0);
   const designer = Math.max(partnerBonus, designerShares);
   const margin = round2(price - cost - designer);
@@ -124,6 +128,7 @@ export function calcOrder(o: OrderInput, markupPct: number): OrderCalc {
     avans,
     cost,
     partnerBonus,
+    bonusBase,
     designerShares,
     designer,
     margin,

@@ -86,10 +86,23 @@ describe('формули розділу 14', () => {
       { items: [item(15000, null, 10)], delivery: 0, discount: 0, discountType: 'грн', payments: [], partnerBonusPct: 5 },
       50,
     );
-    expect(c.partnerBonus).toBe(1237.5);
+    expect(c.partnerBonus).toBe(1125); // 5 % від 22 500 (собівартість + націнка)
     expect(c.designerShares).toBe(2250);
     expect(c.designer).toBe(2250);
     expect(c.margin).toBe(24750 - 15000 - 2250);
+  });
+
+  it('бонус дизайнера 10 % = закладені 10 % від собівартості з націнкою, а не 10 % від кінцевої ціни', () => {
+    const c = calcOrder(
+      { items: [item(15000, null, 10)], delivery: 0, discount: 0, discountType: 'грн', payments: [], partnerBonusPct: 10 },
+      50,
+    );
+    expect(c.price).toBe(24750);
+    expect(c.partnerBonus).toBe(2250);
+    expect(c.designer).toBe(2250);
+    // без частки в ціні бонус однаково від собівартості з націнкою; доставка і знижка не впливають
+    const d = calcOrder({ items: [item(15000)], delivery: 1000, discount: 500, discountType: 'грн', payments: [], partnerBonusPct: 10 }, 50);
+    expect(d.partnerBonus).toBe(2250);
   });
 
   it('чистий прибуток: факт матеріалів більший за план; у «Закрито» — лише факт', () => {
