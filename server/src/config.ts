@@ -18,6 +18,8 @@ const schema = z.object({
   SESSION_DAYS: z.coerce.number().int().positive().default(30),
   /** Папка для файлів замовлень (відносно кореня проєкту або абсолютний шлях). */
   UPLOAD_DIR: z.string().default('uploads'),
+  /** Токен Telegram-бота для клієнтів (від @BotFather). Без нього бот не запускається. */
+  TELEGRAM_BOT_TOKEN: z.string().trim().optional(),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
 });
 
@@ -39,5 +41,6 @@ export const config = {
   trustProxy: env.TRUST_PROXY,
   sessionDays: env.SESSION_DAYS,
   uploadDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..', env.UPLOAD_DIR),
+  telegramToken: env.TELEGRAM_BOT_TOKEN || null,
   logLevel: env.LOG_LEVEL ?? (env.NODE_ENV === 'test' ? 'silent' : 'info'),
 } as const;

@@ -42,7 +42,15 @@ sudo bash /opt/vudo/deploy/update.sh
 - Перевірити вручну: `sudo systemctl start vudo-backup && ls -lh /var/backups/vudo`
 - Відновити: `sudo bash /opt/vudo/deploy/restore.sh 2026-11-12_0330`
 
-## 6. Корисне
+## 6. Telegram-бот для клієнтів
+Клієнт ділиться номером телефону → бот показує його замовлення (статус, дати заміру й монтажу, вартість, оплачено/залишок) і контакт менеджера. Працює в тому ж процесі, що й ERP (long polling — домен і порти не потрібні).
+1. У Telegram відкрийте **@BotFather** → `/newbot` → назва й username бота → скопіюйте токен.
+2. Додайте в `/opt/vudo/.env` рядок `TELEGRAM_BOT_TOKEN=<токен>`.
+3. `sudo systemctl restart vudo`, перевірка: `journalctl -u vudo -n 50 | grep Telegram` — має бути «Telegram-бот запущено».
+- Номер шукається серед клієнтів ERP (останні 10 цифр), тож у картці клієнта має бути той самий номер, що в Telegram.
+- Вимкнути бота — прибрати рядок з `.env` і перезапустити.
+
+## 7. Корисне
 | Що | Команда |
 |---|---|
 | Стан застосунку | `systemctl status vudo` |
