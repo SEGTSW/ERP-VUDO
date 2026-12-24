@@ -28,6 +28,29 @@ async function newOrder(m: S, managerId: number, phone = '+380 67 111 22 33', na
 
 const pre = (korpus: number) => ({ korpus });
 
+describe('редагування оплати', () => {
+  it('менеджер змінює суму, тип і дату; борг перераховується; зміна — в журналі; працівнику не можна', async () => {
+    const { ids, m } = await team();
+    const o = await newOrder(m, ids.iryna);
+    await m.post(`/api/orders/${o.id}/payments`, { sum: 5000, type: 'аванс', method: 'картка', date: '2026-03-01' });
+    const p = (await m.get(`/api/orders/${o.id}`)).body.payments[0];
+    const r = await m.patch(`/api/orders/${o.id}/payments/${p.id}`, { sum: 3000, type: 'доплата', method: 'готівка', date: '2026-03-02', comment: 'виправлено' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    expect(r.body.card.payments[0]).toMatchObject({ sum: 3000, type: 'доплата', method: 'готівка', date: '2026-03-02', comment: 'виправлено' });
+    expect(r.body.card.sums.paid).toBe(3000);
+    const log = (await logTexts()).at(-1)!.replace(/\s/g, ' ');
+    expect(log).toMatch(/^Змінено оплату від 01\.03\.2026 \(5 000 грн\)\. сума: 5 000 грн → 3 000 грн; тип: аванс → доплата; спосіб: картка → готівка; дата: 01\.03\.2026 → 02\.03\.2026; коментар: .* → виправлено$/);
+    // без змін — без запису в журнал
+    const n = (await logTexts()).length;
+    await m.patch(`/api/orders/${o.id}/payments/${p.id}`, { sum: 3000, type: 'доплата', method: 'готівка', date: '2026-03-02', comment: 'виправлено' });
+    expect((await logTexts()).length).toBe(n);
+    expect((await m.patch(`/api/orders/${o.id}/payments/${p.id}`, { sum: 0, type: 'доплата', method: 'готівка', date: '2026-03-02' })).status).toBe(400);
+    expect((await m.patch(`/api/orders/${o.id}/payments/999999`, { sum: 10, type: 'доплата', method: 'готівка', date: '2026-03-02' })).status).toBe(404);
+    const t = await loginAs('taras');
+    expect((await t.patch(`/api/orders/${o.id}/payments/${p.id}`, { sum: 10, type: 'доплата', method: 'готівка', date: '2026-03-02' })).status).toBe(403);
+  });
+});
+
 describe('статус «Очікує рішення по прорахунку»', () => {
   it('після прорахунку; без терміну — не прострочується; можна пропустити і йти на замір', async () => {
     const { ids, m } = await team();

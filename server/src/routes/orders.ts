@@ -577,6 +577,47 @@ ordersRouter.post('/orders/:id/payments', requireOffice, async (req, res) => {
   });
 });
 
+/** Редагувати оплату (менеджер і власник): сума, тип, спосіб, дата, коментар. Зміни — в журнал. */
+ordersRouter.patch('/orders/:id/payments/:pid', requireOffice, async (req, res) => {
+  const id = idOf(req.params.id);
+  const pid = idOf(req.params.pid);
+  const b = paymentSchema.parse(req.body);
+  const u = me(req);
+  const sum = Math.round(b.sum * 100) / 100;
+  const result = await tx(async (c) => {
+    await lockOrder(c, id);
+    const r = await c.query<{ sum: string; type: string; method: string; date: string; comment: string | null }>(
+      `SELECT sum, type, method, to_char(date, 'YYYY-MM-DD') AS date, comment FROM payments WHERE id = $1 AND order_id = $2 FOR UPDATE`,
+      [pid, id],
+    );
+    const p = r.rows[0];
+    if (!p) throw notFound('Оплату не знайдено.');
+    const comment = b.comment || null;
+    const diff = [
+      diffLine('сума', money(Number(p.sum)), money(sum)),
+      diffLine('тип', p.type, b.type),
+      diffLine('спосіб', p.method, b.method),
+      diffLine('дата', fmtDate(p.date), fmtDate(b.date)),
+      diffLine('коментар', p.comment, comment),
+    ].filter(Boolean);
+    if (diff.length) {
+      await c.query('UPDATE payments SET sum = $2, type = $3, method = $4, date = $5, comment = $6 WHERE id = $1', [pid, sum, b.type, b.method, b.date, comment]);
+      await writeLog(c, {
+        userId: u.id,
+        orderId: id,
+        folder: 'fin',
+        finScope: 'pay',
+        text: `Змінено оплату від ${fmtDate(p.date)} (${money(Number(p.sum))}). ${diff.join('; ')}`,
+      });
+    }
+    return { calc: compute((await fetchOrder(c, id))!, await getSettings(c)).calc, changed: diff.length > 0 };
+  });
+  res.json({
+    message: result.changed ? `Оплату змінено. Оплачено ${money(result.calc.paid)}, борг ${money(result.calc.debt)}` : 'Змін немає',
+    card: await card(req, id),
+  });
+});
+
 /* ---------- Коментарі ---------- */
 
 ordersRouter.post('/orders/:id/comments', async (req, res) => {

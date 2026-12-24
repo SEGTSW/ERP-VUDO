@@ -6,7 +6,7 @@ import type { OfficeCard } from '../../types';
 import { WarnBox } from '../../ui/common';
 import { useToast } from '../../ui/toast';
 
-/** Вкладка «Оплати»: форма і список. Оплати не видаляються — для коригування «повернення». */
+/** Вкладка «Оплати»: форма і список. Оплату можна відредагувати (✎) — форма зверху переходить у режим редагування. */
 export function PayTab({ o }: { o: OfficeCard }) {
   const qc = useQueryClient();
   const toast = useToast();
@@ -14,25 +14,36 @@ export function PayTab({ o }: { o: OfficeCard }) {
   const blank = () => ({ sum: '', type: afterContract(o.status) ? 'доплата' : 'аванс', method: 'картка', date: kyivToday(), comment: '' });
   const [v, setV] = useState(blank);
   const [err, setErr] = useState('');
+  const [editId, setEditId] = useState<number | null>(null);
   const add = useMutation({
-    mutationFn: () =>
-      api.post<{ message: string; card: OfficeCard }>(`/orders/${o.id}/payments`, {
-        sum: Number(v.sum.replace(',', '.').replace(/\s/g, '')),
-        type: v.type,
-        method: v.method,
-        date: v.date,
-        comment: v.comment,
-      }),
+    mutationFn: () => {
+      const body = { sum: Number(v.sum.replace(',', '.').replace(/\s/g, '')), type: v.type, method: v.method, date: v.date, comment: v.comment };
+      return editId
+        ? api.patch<{ message: string; card: OfficeCard }>(`/orders/${o.id}/payments/${editId}`, body)
+        : api.post<{ message: string; card: OfficeCard }>(`/orders/${o.id}/payments`, body);
+    },
     onSuccess: (r) => {
       qc.setQueryData(['order', o.id], r.card);
       void qc.invalidateQueries({ queryKey: ['orders'] });
       void qc.invalidateQueries({ queryKey: ['log'] });
       toast(r.message);
       setV(blank());
+      setEditId(null);
       setErr('');
     },
     onError: (e) => setErr(errorText(e)),
   });
+
+  const startEdit = (p: OfficeCard['payments'][number]) => {
+    setEditId(p.id);
+    setV({ sum: String(p.sum), type: p.type, method: p.method, date: p.date, comment: p.comment ?? '' });
+    setErr('');
+  };
+  const cancelEdit = () => {
+    setEditId(null);
+    setV(blank());
+    setErr('');
+  };
 
   return (
     <>
@@ -46,7 +57,7 @@ export function PayTab({ o }: { o: OfficeCard }) {
           add.mutate();
         }}
       >
-        <h2>Внести оплату</h2>
+        <h2>{editId ? 'Редагувати оплату' : 'Внести оплату'}</h2>
         <div className="grid">
           <label className="f">
             Сума, грн *
@@ -80,8 +91,13 @@ export function PayTab({ o }: { o: OfficeCard }) {
         <WarnBox>{err}</WarnBox>
         <div>
           <button type="submit" className="btn pri" disabled={add.isPending}>
-            Внести оплату
+            {editId ? 'Зберегти зміни' : 'Внести оплату'}
           </button>
+          {editId ? (
+            <button type="button" className="btn" style={{ marginLeft: 8 }} onClick={cancelEdit}>
+              Скасувати
+            </button>
+          ) : null}
         </div>
       </form>
       <div className="sec">
@@ -89,7 +105,7 @@ export function PayTab({ o }: { o: OfficeCard }) {
         {o.payments.length ? (
           <div className="list">
             {o.payments.map((p) => (
-              <div className="li" key={p.id}>
+              <div className="li" key={p.id} style={p.id === editId ? { background: 'var(--accent-soft)' } : undefined}>
                 <div className="m">
                   {p.type} · {p.method}
                   <small>
@@ -101,6 +117,9 @@ export function PayTab({ o }: { o: OfficeCard }) {
                   {p.type === 'повернення' ? '−' : ''}
                   {money(p.sum)}
                 </b>
+                <button type="button" className="btn sm" title="Редагувати оплату" onClick={() => startEdit(p)}>
+                  ✎
+                </button>
               </div>
             ))}
           </div>
@@ -108,8 +127,8 @@ export function PayTab({ o }: { o: OfficeCard }) {
           <div className="empty">Оплат ще не було.</div>
         )}
         <div className="note num">
-          Оплачено {money(s.paid)} з {money(s.price)} · аванс {money(s.avans)} · борг {money(s.debt)}. Оплати не видаляються — для коригування внесіть
-          «повернення».
+          Оплачено {money(s.paid)} з {money(s.price)} · аванс {money(s.avans)} · борг {money(s.debt)}. Помилкову оплату виправте через ✎, повернення
+          коштів клієнту — окремою оплатою «повернення».
         </div>
       </div>
     </>
