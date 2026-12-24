@@ -8,6 +8,7 @@ import { HttpError } from '../errors.js';
 import { compute, fetchOrders } from '../orders/repo.js';
 import { getSettings } from '../settings.js';
 import { STAGES, STAGE_HINT, orderView } from './view.js';
+import { linkByOrderNum } from './clientBot.js';
 
 /**
  * Telegram Mini App «Мої замовлення»: сторінка /tg відкривається всередині Telegram,
@@ -39,12 +40,32 @@ export function verifyInitData(initData: string, token: string, maxAgeSec = 24 *
 
 export const tgRouter = Router();
 
-tgRouter.post('/orders', async (req, res) => {
+function whoOf(initData: string) {
   const token = config.telegramToken;
   if (!token) throw new HttpError(404, 'Бот не налаштовано.');
-  const { initData } = z.object({ initData: z.string().max(10_000) }).parse(req.body);
   const who = verifyInitData(initData, token);
   if (!who) throw new HttpError(401, 'Відкрийте сторінку з Telegram-бота.');
+  return who;
+}
+
+/** Номер вручну + № замовлення (Telegram номер не підтверджує — тому №). Ті самі ліміти спроб, що й у чаті. */
+tgRouter.post('/link', async (req, res) => {
+  const b = z
+    .object({ initData: z.string().max(10_000), phone: z.string().trim().max(30), num: z.string().trim().max(12) })
+    .parse(req.body);
+  const who = whoOf(b.initData);
+  if (b.phone.replace(/\D/g, '').length < 10) throw new HttpError(400, 'Вкажіть номер телефону повністю, наприклад 0671234567.');
+  if (!/\d/.test(b.num)) throw new HttpError(400, 'Вкажіть № замовлення.');
+  // приватний чат з ботом має той самий id, що й користувач
+  const r = await linkByOrderNum(pool, who.userId, who.userId, b.phone, b.num);
+  if (!r.ok && r.reason === 'limit') throw new HttpError(429, 'Забагато невдалих спроб. Спробуйте за годину або поділіться номером кнопкою.');
+  if (!r.ok) throw new HttpError(400, 'Не знайшли замовлення з таким телефоном і №. Перевірте дані.');
+  res.json({ ok: true });
+});
+
+tgRouter.post('/orders', async (req, res) => {
+  const { initData } = z.object({ initData: z.string().max(10_000) }).parse(req.body);
+  const who = whoOf(initData);
 
   const link = await pool.query<{ clientId: number | null }>(
     'SELECT client_id AS "clientId" FROM tg_chats WHERE tg_user_id = $1 AND client_id IS NOT NULL ORDER BY updated_at DESC LIMIT 1',

@@ -6,6 +6,7 @@ import { createHmac } from 'node:crypto';
 import { existsSync } from 'node:fs';
 import request from 'supertest';
 import { verifyInitData } from '../src/bot/webapp.js';
+import { config } from '../src/config.js';
 import { app, loginAs, makeUser, resetDb } from './helpers.js';
 
 const TOKEN = '123456:test-token';
@@ -116,8 +117,7 @@ describe('Telegram-бот для клієнтів', () => {
     // ще не минула затримка — нічого
     expect(await drainEvents(pool, send, { quietHours: false })).toBe(0);
     expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(1);
-    expect(last()).toMatch(/^Потрібне ваше рішення\n<b>№/);
-    expect(last()).toContain('👉 Прорахунок готовий — чекаємо вашого рішення');
+    expect(last()).toBe(`🔔 <b>Потрібне ваше рішення</b>\n№${o.num}: прорахунок готовий — чекаємо вашого рішення\n\n📏 Дата заміру: <b>3 лютого 2027</b>`);
     expect(last()).toContain('📏 Дата заміру: <b>3 лютого 2027</b>');
     // вдруге не надсилається
     expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(0);
@@ -135,7 +135,7 @@ describe('Telegram-бот для клієнтів', () => {
     expect((await m.get(`/api/orders/${o.id}`)).body.client.telegram).toBe(true);
     sent = [];
     expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(1);
-    expect(last()).toContain('Створено нове замовлення');
+    expect(last()).toBe(`🔔 <b>Нове замовлення</b>\n№${o.num} — <b>Заявку прийнято</b>`);
     await pool.query(`UPDATE clients SET phone = '+380 99 000 00 00' WHERE id = $1`, [o.client.id]);
     expect((await pool.query('SELECT client_id FROM tg_chats')).rows[0].client_id).toBeNull();
     expect((await m.get(`/api/clients/${o.client.id}`)).body.telegram).toBe(false);
@@ -190,16 +190,15 @@ describe('Telegram-бот для клієнтів', () => {
     expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(0);
     await pool.query(`UPDATE orders SET status = 'Монтаж', install_date = '2027-01-20' WHERE id = $1`, [o.id]);
     expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(1);
-    expect(last()).toMatch(/^Етап замовлення змінився\n/);
-    expect(last()).toContain('✅ Виробництво');
-    expect(last()).toContain('🟠 <b>Монтаж (зараз)</b>');
-    expect(last()).toContain('⚪️ Завершено');
-    expect(last()).toContain('<i>Орієнтовна готовність: 20 січня 2027</i>');
-    expect(last()).toContain('🛠 Дата монтажу: <b>20 січня 2027</b>');
+    expect(last()).toBe(`🔔 <b>Статус замовлення змінено</b>\n№${o.num} — <b>Монтаж</b>\n\n🛠 Дата монтажу: <b>20 січня 2027</b>`);
     // лише дата — коротке повідомлення
     await pool.query(`UPDATE orders SET install_date = '2027-01-22' WHERE id = $1`, [o.id]);
     await drainEvents(pool, send, { debounceSec: 0, quietHours: false });
-    expect(last()).toBe(`<b>№${o.num}</b>\n🛠 Дата монтажу: <b>22 січня 2027</b>`);
+    expect(last()).toBe(`🔔 <b>Оновлення по замовленню</b>\n№${o.num}\n\n🛠 Дата монтажу: <b>22 січня 2027</b>`);
+    // завершення
+    await pool.query(`UPDATE orders SET status = 'Закрито' WHERE id = $1`, [o.id]);
+    await drainEvents(pool, send, { debounceSec: 0, quietHours: false });
+    expect(last()).toBe(`🔔 <b>Замовлення завершено</b>\n№${o.num}. Дякуємо, що обрали VUDO!`);
   });
 
   it('Mini App: підпис Telegram перевіряється; привʼязаний клієнт бачить свої замовлення з етапами', async () => {
@@ -235,5 +234,41 @@ describe('Telegram-бот для клієнтів', () => {
     expect(r.headers['x-frame-options']).toBeUndefined();
     // решта ERP — як і раніше, без фреймів
     expect((await request(app).get('/')).headers['x-frame-options']).toBe('SAMEORIGIN');
+  });
+
+  it('режим Mini App: чат — лише кнопка застосунку; сповіщення з кнопкою «Переглянути»', async () => {
+    const cfg = config as { telegramWebAppUrl: string | null };
+    cfg.telegramWebAppUrl = 'https://erp.example/tg';
+    try {
+      const { o } = await setup();
+      await msg({ text: '/start' });
+      expect(sent.at(-1)!.markup).toEqual({ inline_keyboard: [[{ text: 'Мої замовлення', web_app: { url: 'https://erp.example/tg' } }]] });
+      await msg({ contact: { phone_number: '+380671112233', user_id: TG } });
+      expect(sent.at(-2)!.markup).toEqual({ remove_keyboard: true });
+      expect(last()).toMatch(/у застосунку/);
+      sent = [];
+      await msg({ text: 'Мої замовлення' });
+      expect(sent.map((x) => x.text)).toEqual(['Меню оновлено.', 'Ваші замовлення — у застосунку 👇\nКоли статус зміниться, ми напишемо сюди.']);
+      await pool.query(`UPDATE orders SET status = 'Замір' WHERE id = $1`, [o.id]);
+      await drainEvents(pool, send, { debounceSec: 0, quietHours: false });
+      expect(last()).toMatch(/^🔔 <b>Статус замовлення змінено<\/b>/);
+      expect(sent.at(-1)!.markup).toEqual({ inline_keyboard: [[{ text: 'Переглянути замовлення', web_app: { url: 'https://erp.example/tg' } }]] });
+    } finally {
+      cfg.telegramWebAppUrl = null;
+    }
+  });
+
+  it('Mini App: номер вручну + № замовлення; помилка — спроба; ліміт', async () => {
+    const { o } = await setup();
+    const link = (phone: string, num: string, id = TG) => request(app).post('/api/tg/link').set('X-VUDO', '1').send({ initData: signed(id), phone, num });
+    expect((await link('067', o.num)).status).toBe(400);
+    const bad = await link('0671112233', '999');
+    expect(bad.status).toBe(400);
+    expect(bad.body.error).toMatch(/Не знайшли/);
+    expect((await link('+38 067 111 22 33', `№${o.num}`)).body).toEqual({ ok: true });
+    expect((await tgApi(signed(TG))).body.linked).toBe(true);
+    for (let i = 0; i < 5; i++) await link('0671112233', '999', 777);
+    expect((await link('0671112233', o.num, 777)).status).toBe(429);
+    expect((await request(app).post('/api/tg/link').set('X-VUDO', '1').send({ initData: 'hash=1', phone: '0671112233', num: '1' })).status).toBe(401);
   });
 });

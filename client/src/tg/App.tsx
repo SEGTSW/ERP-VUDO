@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
 import { money } from '@vudo/shared';
 import { DEMO } from './demo';
 
@@ -188,6 +188,10 @@ function Empty({ title, text, children }: { title: string; text: string; childre
 
 function Link({ onDone }: { onDone: () => void }) {
   const [wait, setWait] = useState(false);
+  const [manual, setManual] = useState(!tg?.requestContact);
+  const [phone, setPhone] = useState('');
+  const [num, setNum] = useState('');
+  const [err, setErr] = useState('');
   const share = () => {
     if (!tg?.requestContact) return;
     tg.requestContact((ok) => {
@@ -198,15 +202,63 @@ function Link({ onDone }: { onDone: () => void }) {
       setTimeout(onDone, 4000);
     });
   };
+  const submit = async (e: FormEvent) => {
+    e.preventDefault();
+    setErr('');
+    if (demo) return setErr('Демо: тут буде перевірка номера і № замовлення.');
+    setWait(true);
+    try {
+      const r = await fetch('/api/tg/link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-VUDO': '1' },
+        body: JSON.stringify({ initData: tg?.initData ?? '', phone, num }),
+      });
+      const j = (await r.json().catch(() => ({}))) as { error?: string };
+      if (!r.ok) {
+        tg?.HapticFeedback?.impactOccurred('medium');
+        setErr(j.error ?? 'Не вдалося перевірити дані.');
+        return;
+      }
+      onDone();
+    } catch {
+      setErr('Немає звʼязку. Спробуйте ще раз.');
+    } finally {
+      setWait(false);
+    }
+  };
+  if (manual) {
+    return (
+      <Empty title="Знайдемо ваші замовлення" text="Вкажіть номер телефону з договору і № замовлення — він є в договорі або в повідомленнях від менеджера.">
+        <form className="form" onSubmit={(e) => void submit(e)}>
+          <label>
+            <span className="lbl">Телефон</span>
+            <input inputMode="tel" autoComplete="tel" placeholder="067 123 45 67" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </label>
+          <label>
+            <span className="lbl">№ замовлення</span>
+            <input inputMode="numeric" placeholder="1001" value={num} onChange={(e) => setNum(e.target.value)} />
+          </label>
+          {err && <div className="err">{err}</div>}
+          <button type="submit" className="btn" disabled={wait || !phone.trim() || !num.trim()}>
+            {wait ? 'Перевіряємо…' : 'Показати замовлення'}
+          </button>
+          {tg?.requestContact && (
+            <button type="button" className="link-btn" onClick={() => setManual(false)}>
+              Поділитися номером з Telegram
+            </button>
+          )}
+        </form>
+      </Empty>
+    );
+  }
   return (
     <Empty title="Підтвердіть номер" text="Поділіться номером телефону, вказаним у договорі, — і тут зʼявляться ваші замовлення.">
-      {tg?.requestContact ? (
-        <button type="button" className="btn" disabled={wait} onClick={share}>
-          {wait ? 'Шукаємо замовлення…' : 'Поділитися номером'}
-        </button>
-      ) : (
-        <p className="muted">Поверніться в чат і натисніть «Поділитися номером».</p>
-      )}
+      <button type="button" className="btn" disabled={wait} onClick={share}>
+        {wait ? 'Шукаємо замовлення…' : 'Поділитися номером'}
+      </button>
+      <button type="button" className="link-btn" onClick={() => setManual(true)}>
+        Ввести номер вручну
+      </button>
     </Empty>
   );
 }

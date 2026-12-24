@@ -68,6 +68,8 @@ export function stagesBlock(o: OrderAgg, money_?: { price: number; paid: number;
 /** Кнопка, що відкриває Mini App (якщо налаштовано TELEGRAM_WEBAPP_URL). */
 const openApp = (text = 'Відкрити замовлення') =>
   config.telegramWebAppUrl ? [{ text, web_app: { url: config.telegramWebAppUrl } }] : null;
+/** Режим Mini App: усе — у застосунку, чат лише для сповіщень. */
+const appMode = () => config.telegramWebAppUrl != null;
 
 /* ---------- Дані ---------- */
 
@@ -160,8 +162,8 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send, answer: Answ
       );
       return;
     }
-    await send(chatId, 'Дякуємо! Номер підтверджено.', MENU);
-    await sendOrders(db, send, chatId, client.id);
+    await linked(send, chatId);
+    if (!appMode()) await sendOrders(db, send, chatId, client.id);
     return;
   }
 
@@ -173,6 +175,13 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send, answer: Answ
     return;
   }
   const link = await linkedClient(db, chatId);
+  const app = openApp('Мої замовлення');
+  if (link?.clientId && app) {
+    // клавіатура попередніх версій бота — прибираємо, тепер усе в застосунку
+    if ([BTN_ORDERS, BTN_MANAGER, ...LEGACY_MANAGER, '📋 Мої замовлення'].includes(text)) await send(chatId, 'Меню оновлено.', { remove_keyboard: true });
+    await send(chatId, 'Ваші замовлення — у застосунку 👇\nКоли статус зміниться, ми напишемо сюди.', { inline_keyboard: [app] });
+    return;
+  }
   if (link?.clientId) {
     if (text === BTN_MANAGER || LEGACY_MANAGER.includes(text) || text === '/manager') return sendManager(db, send, chatId, link.clientId);
     // клавіатура попередньої версії або /start — оновлюємо меню
@@ -194,6 +203,14 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send, answer: Answ
   ).rows[0];
   if (pending && /^№?\s*\d{1,8}$/.test(text)) return checkOrderNum(db, send, chatId, msg.from.id, pending.phone, text.replace(/\D/g, ''));
 
+  if (app) {
+    await send(
+      chatId,
+      'Вітаємо! Тут можна подивитися, на якому етапі ваше замовлення меблів VUDO.\n\nВідкрийте застосунок і підтвердіть номер телефону, вказаний у договорі.',
+      { inline_keyboard: [app] },
+    );
+    return;
+  }
   await send(chatId, WELCOME, ASK_PHONE);
 }
 
@@ -201,7 +218,10 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send, answer: Answ
 const MAX_CHAT_TRIES = 5;
 const MAX_PHONE_TRIES = 10;
 
-async function checkOrderNum(db: Db, send: Send, chatId: number, tgUserId: number, phone: string, num: string) {
+export type LinkResult = { ok: true; clientId: number } | { ok: false; reason: 'bad' | 'limit' };
+
+/** Привʼязка за номером, введеним вручну, + № замовлення (з чату й з Mini App). */
+export async function linkByOrderNum(db: Db, chatId: number, tgUserId: number, phone: string, num: string): Promise<LinkResult> {
   const key = phoneKey(phone);
   const t = await db.query<{ chat: number; phone: number }>(
     `SELECT count(*) FILTER (WHERE chat_id = $1 AND at > now() - interval '1 hour')::int AS chat,
@@ -209,26 +229,18 @@ async function checkOrderNum(db: Db, send: Send, chatId: number, tgUserId: numbe
        FROM tg_attempts`,
     [chatId, key],
   );
-  if (t.rows[0]!.chat >= MAX_CHAT_TRIES || t.rows[0]!.phone >= MAX_PHONE_TRIES) {
-    await send(chatId, 'Забагато невдалих спроб. Спробуйте пізніше або поділіться номером кнопкою нижче — так підтвердження не потрібне.', ASK_PHONE);
-    return;
-  }
+  if (t.rows[0]!.chat >= MAX_CHAT_TRIES || t.rows[0]!.phone >= MAX_PHONE_TRIES) return { ok: false, reason: 'limit' };
   const r = await db.query<{ clientId: number }>(
     `SELECT cl.id AS "clientId" FROM orders o JOIN clients cl ON cl.id = o.client_id
       WHERE phone_key(cl.phone) = $1 AND cl.type <> $2 AND o.status <> '${REFUSAL}' AND ltrim(o.num, '0') = ltrim($3, '0')
       LIMIT 1`,
-    [key, DESIGNER, num],
+    [key.length === 10 ? key : '-', DESIGNER, num.replace(/\D/g, '') || '-'],
   );
   const client = r.rows[0];
   if (!client) {
     await db.query(`DELETE FROM tg_attempts WHERE at < now() - interval '2 days'`);
     await db.query('INSERT INTO tg_attempts (chat_id, phone_key) VALUES ($1, $2)', [chatId, key]);
-    await send(
-      chatId,
-      'Не знайшли замовлення з таким номером телефону і №. Перевірте дані: можна ввести № ще раз або написати інший номер телефону.',
-      ASK_PHONE,
-    );
-    return;
+    return { ok: false, reason: 'bad' };
   }
   await db.query(
     `INSERT INTO tg_chats (chat_id, tg_user_id, phone, client_id) VALUES ($1, $2, $3, $4)
@@ -236,8 +248,29 @@ async function checkOrderNum(db: Db, send: Send, chatId: number, tgUserId: numbe
     [chatId, tgUserId, phone, client.clientId],
   );
   await db.query('DELETE FROM tg_pending WHERE chat_id = $1', [chatId]);
-  await send(chatId, 'Дякуємо! Дані підтверджено.', MENU);
-  await sendOrders(db, send, chatId, client.clientId);
+  return { ok: true, clientId: client.clientId };
+}
+
+async function checkOrderNum(db: Db, send: Send, chatId: number, tgUserId: number, phone: string, num: string) {
+  const r = await linkByOrderNum(db, chatId, tgUserId, phone, num);
+  if (!r.ok && r.reason === 'limit') {
+    await send(chatId, 'Забагато невдалих спроб. Спробуйте пізніше або поділіться номером кнопкою нижче — так підтвердження не потрібне.', ASK_PHONE);
+    return;
+  }
+  if (!r.ok) {
+    await send(chatId, 'Не знайшли замовлення з таким номером телефону і №. Перевірте дані: можна ввести № ще раз або написати інший номер телефону.', ASK_PHONE);
+    return;
+  }
+  await linked(send, chatId);
+  if (!appMode()) await sendOrders(db, send, chatId, r.clientId);
+}
+
+/** Після підтвердження номера: у режимі Mini App — кнопка відкриття, інакше — меню. */
+async function linked(send: Send, chatId: number) {
+  const app = openApp('Мої замовлення');
+  if (!app) return send(chatId, 'Дякуємо! Номер підтверджено.', MENU);
+  await send(chatId, 'Дякуємо! Номер підтверджено ✓', { remove_keyboard: true });
+  await send(chatId, 'Статус, етапи, дати й оплати — у застосунку. А коли статус зміниться, ми напишемо сюди.', { inline_keyboard: [app] });
 }
 
 /* ---------- Сповіщення клієнтам (події з тригерів tg_events) ---------- */
@@ -255,19 +288,21 @@ const kyivHour = () => Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric'
 export function noticeText(o: OrderAgg, kinds: string[], prev: string | null): string | null {
   if (o.status === REFUSAL) return null;
   const done = o.status === 'Закрито';
+  const name = `№${esc(o.num)}${titleOf(o) ? ` · ${esc(titleOf(o))}` : ''}`;
   const dates: string[] = [];
   if (!done) {
     if (kinds.includes('measure')) dates.push(o.measureDate ? `📏 Дата заміру: <b>${longDate(o.measureDate)}</b>` : '📏 Дату заміру скасовано — менеджер узгодить нову.');
     if (kinds.includes('install')) dates.push(o.installDate ? `🛠 Дата монтажу: <b>${longDate(o.installDate)}</b>` : '🛠 Дату монтажу скасовано — менеджер узгодить нову.');
   }
   const stageChanged = kinds.includes('status') && prev != null && prev !== o.status && (stageOf(prev) !== stageOf(o.status) || WAITING.includes(o.status));
-  if (kinds.includes('new') || stageChanged) {
-    const head = kinds.includes('new') ? 'Створено нове замовлення' : WAITING.includes(o.status) ? 'Потрібне ваше рішення' : 'Етап замовлення змінився';
-    const tail = done ? ['', 'Дякуємо, що обрали VUDO!'] : [];
-    return [head, stagesBlock(o), ...(dates.length ? ['', ...dates] : []), ...tail].join('\n');
-  }
-  if (!dates.length) return null;
-  return [header(o), ...dates].join('\n');
+  let head: string[] = [];
+  if (kinds.includes('new')) head = ['🔔 <b>Нове замовлення</b>', `${name} — <b>${esc(nowText(o.status))}</b>`];
+  else if (stageChanged && done) head = ['🔔 <b>Замовлення завершено</b>', `${name}. Дякуємо, що обрали VUDO!`];
+  else if (stageChanged && WAITING.includes(o.status)) head = ['🔔 <b>Потрібне ваше рішення</b>', `${name}: ${esc(nowText(o.status).toLowerCase())}`];
+  else if (stageChanged) head = ['🔔 <b>Статус замовлення змінено</b>', `${name} — <b>${esc(nowText(o.status))}</b>`];
+  if (!head.length && !dates.length) return null;
+  if (!head.length) head = [`🔔 <b>Оновлення по замовленню</b>`, name];
+  return [...head, ...(dates.length ? ['', ...dates] : [])].join('\n');
 }
 
 /** Розсилає накопичені події. Повертає кількість надісланих повідомлень. */
