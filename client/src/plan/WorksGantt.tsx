@@ -179,7 +179,7 @@ export function WorksGantt() {
             </span>
           </span>
         </div>
-        <div className="g-track" style={{ width: NDAYS * DW }}>
+        <div className="g-track mid" style={{ width: NDAYS * DW }}>
           {bar(t)}
           {due >= 0 && due < NDAYS && (
             <span title={`${t.stage === 'Монтаж' ? 'Дата монтажу' : 'Дата конструктиву'} із замовлення: ${fmtDate(dd)}`} className="dia" style={{ left: due * DW + 8 }} />
