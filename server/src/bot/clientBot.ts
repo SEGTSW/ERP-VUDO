@@ -3,7 +3,9 @@ import type { Db } from '../db.js';
 import { DESIGNER } from '../clients.js';
 import { compute, fetchOrders, type OrderAgg } from '../orders/repo.js';
 import { getSettings } from '../settings.js';
+import { config } from '../config.js';
 import type { Answer, ReplyMarkup, Send, TgUpdate } from './telegram.js';
+import { STAGES, WAITING, longDate, nowText, stageOf, titleOf } from './view.js';
 
 /**
  * Telegram-бот для клієнтів «Мої замовлення». Клієнт ділиться номером кнопкою (Telegram підтверджує, що номер — його)
@@ -20,50 +22,8 @@ const LEGACY_OTHER = '🔄 Інший номер';
 const MENU: ReplyMarkup = { keyboard: [[{ text: BTN_ORDERS }], [{ text: BTN_MANAGER }]], resize_keyboard: true, is_persistent: true };
 const ASK_PHONE: ReplyMarkup = { keyboard: [[{ text: BTN_SHARE, request_contact: true }]], resize_keyboard: true, is_persistent: true };
 
-/* ---------- Етапи для клієнта ---------- */
-
-export const STAGES = ['Прийнято', 'Замір', 'Проєкт', 'Виробництво', 'Монтаж', 'Завершено'] as const;
-
-/** Етап клієнта (0…5) за статусом ERP. */
-export function stageOf(s: Status | string): number {
-  if (s === CLAIM || s === 'Закрито') return 5;
-  const i = statusIndex(s as Status);
-  if (i <= statusIndex('Очікує рішення по прорахунку')) return 0;
-  if (s === 'Замір') return 1;
-  if (i <= statusIndex('Проєкт погоджено')) return 2;
-  if (i <= statusIndex('Збирання')) return 3;
-  return 4;
-}
-
-/** «Зараз: …» — зрозумілими словами; там, де чекаємо клієнта, — прямо про це. */
-const NOW: Record<string, string> = {
-  Звернення: 'Заявку прийнято',
-  Прорахунок: 'Готуємо прорахунок',
-  'Очікує рішення по прорахунку': 'Прорахунок готовий — чекаємо вашого рішення',
-  Замір: 'Замір',
-  Проєктування: 'Проєкт',
-  'Очікує рішення по проєкту': 'Проєкт готовий — чекаємо вашого рішення',
-  'Проєкт погоджено': 'Проєкт погоджено',
-  Монтаж: 'Монтаж',
-  Закрито: 'Завершено',
-  [CLAIM]: 'Гарантійне обслуговування',
-};
-const nowText = (s: string): string => NOW[s] ?? STAGES[stageOf(s)] ?? s;
-const WAITING = ['Очікує рішення по прорахунку', 'Очікує рішення по проєкту'];
-
-const MONTHS = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
-/** 2027-01-20 → «20 січня 2027» */
-export const longDate = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
-
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Назва замовлення для клієнта: вироби («Кухня», «Кухня, Шафа +1»). */
-function titleOf(o: OrderAgg): string {
-  const names = o.items.map((i) => i.name.trim()).filter(Boolean);
-  if (!names.length) return '';
-  const t = names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
-  return t.length > 40 ? `${t.slice(0, 39)}…` : t;
-}
 const header = (o: OrderAgg) => `<b>№${esc(o.num)}${titleOf(o) ? ` · ${esc(titleOf(o))}` : ''}</b>`;
 
 /** Дата для рядка «Крок …»: до заміру — дата заміру, далі — дата монтажу (готовність). */
@@ -105,6 +65,10 @@ export function stagesBlock(o: OrderAgg, money_?: { price: number; paid: number;
   return lines.join('\n');
 }
 
+/** Кнопка, що відкриває Mini App (якщо налаштовано TELEGRAM_WEBAPP_URL). */
+const openApp = (text = 'Відкрити замовлення') =>
+  config.telegramWebAppUrl ? [{ text, web_app: { url: config.telegramWebAppUrl } }] : null;
+
 /* ---------- Дані ---------- */
 
 async function linkedClient(db: Db, chatId: number): Promise<{ clientId: number | null; phone: string } | null> {
@@ -127,7 +91,8 @@ async function sendOrders(db: Db, send: Send, chatId: number, clientId: number) 
   const titles = orders.map(titleOf);
   const unique = new Set(titles).size === titles.length && titles.every(Boolean);
   const buttons = orders.map((o, i) => [{ text: `Етапи: ${unique ? titles[i] : `№${o.num}`}`, callback_data: `st:${o.id}` }]);
-  await send(chatId, ['Ваші замовлення:', ...orders.map(listBlock)].join('\n\n'), { inline_keyboard: buttons });
+  const app = openApp();
+  await send(chatId, ['Ваші замовлення:', ...orders.map(listBlock)].join('\n\n'), { inline_keyboard: app ? [app, ...buttons] : buttons });
 }
 
 async function sendStages(db: Db, send: Send, chatId: number, clientId: number, orderId: number) {
@@ -328,7 +293,8 @@ export async function drainEvents(db: Db, send: Send, opts: DrainOpts = {}): Pro
       const chats = await db.query<{ chatId: number }>('SELECT chat_id AS "chatId" FROM tg_chats WHERE client_id = $1', [o.clientId]);
       for (const ch of chats.rows) {
         try {
-          await send(ch.chatId, text, MENU);
+          const app = openApp('Переглянути замовлення');
+          await send(ch.chatId, text, app ? { inline_keyboard: [app] } : MENU);
           n++;
         } catch (err) {
           // клієнт заблокував бота або видалив чат — більше не пишемо

@@ -2,7 +2,22 @@ import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool } from '../src/db.js';
 import { BTN_MANAGER, drainEvents, handleUpdate } from '../src/bot/clientBot.js';
 import type { TgMessage } from '../src/bot/telegram.js';
-import { loginAs, makeUser, resetDb } from './helpers.js';
+import { createHmac } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import request from 'supertest';
+import { verifyInitData } from '../src/bot/webapp.js';
+import { app, loginAs, makeUser, resetDb } from './helpers.js';
+
+const TOKEN = '123456:test-token';
+/** initData так, як його підписує Telegram. */
+function signed(userId: number, authDate = Math.floor(Date.now() / 1000), token = TOKEN) {
+  const p = new URLSearchParams({ auth_date: String(authDate), query_id: 'AAE', user: JSON.stringify({ id: userId, first_name: 'Олена' }) });
+  const check = [...p.entries()].sort(([a], [b]) => (a < b ? -1 : 1)).map(([k, v]) => `${k}=${v}`).join('\n');
+  const secret = createHmac('sha256', 'WebAppData').update(token).digest();
+  p.set('hash', createHmac('sha256', secret).update(check).digest('hex'));
+  return p.toString();
+}
+const tgApi = (initData: string) => request(app).post('/api/tg/orders').set('X-VUDO', '1').send({ initData });
 
 beforeEach(resetDb);
 afterAll(() => pool.end());
@@ -185,5 +200,40 @@ describe('Telegram-бот для клієнтів', () => {
     await pool.query(`UPDATE orders SET install_date = '2027-01-22' WHERE id = $1`, [o.id]);
     await drainEvents(pool, send, { debounceSec: 0, quietHours: false });
     expect(last()).toBe(`<b>№${o.num}</b>\n🛠 Дата монтажу: <b>22 січня 2027</b>`);
+  });
+
+  it('Mini App: підпис Telegram перевіряється; привʼязаний клієнт бачить свої замовлення з етапами', async () => {
+    expect(verifyInitData(signed(TG), TOKEN)).toEqual({ userId: TG });
+    expect(verifyInitData(signed(TG, undefined, '999:other'), TOKEN)).toBeNull();
+    expect(verifyInitData(signed(TG).replace('query_id=AAE', 'query_id=AAF'), TOKEN)).toBeNull();
+    expect(verifyInitData(signed(TG, Math.floor(Date.now() / 1000) - 2 * 86400), TOKEN)).toBeNull();
+    expect((await tgApi('hash=00')).status).toBe(401);
+
+    const { m, o } = await setup();
+    expect((await tgApi(signed(TG))).body).toEqual({ linked: false });
+    await msg({ contact: { phone_number: '+380671112233', user_id: TG } });
+    await m.post(`/api/orders/${o.id}/status`, { to: 'Прорахунок', mode: 'step' });
+    const r = await tgApi(signed(TG));
+    expect(r.status).toBe(200);
+    expect(r.body).toMatchObject({
+      linked: true,
+      stages: ['Прийнято', 'Замір', 'Проєкт', 'Виробництво', 'Монтаж', 'Завершено'],
+      manager: { name: 'Ірина', phone: '+380 50 000 00 01' },
+    });
+    expect(r.body.orders).toHaveLength(1);
+    expect(r.body.orders[0]).toMatchObject({ id: o.id, num: o.num, stage: 0, now: 'Готуємо прорахунок', money: null, done: false });
+    // інший користувач Telegram — не бачить
+    expect((await tgApi(signed(4242))).body).toEqual({ linked: false });
+  });
+
+  it.runIf(existsSync(new URL('../../client/dist/tg.html', import.meta.url)))('сторінка /tg: дозволено фрейм Telegram і скрипт telegram.org', async () => {
+    const r = await request(app).get('/tg');
+    expect(r.status).toBe(200);
+    expect(r.text).toContain('telegram-web-app.js');
+    expect(r.headers['content-security-policy']).toContain('frame-ancestors https://web.telegram.org');
+    expect(r.headers['content-security-policy']).toContain("script-src 'self' https://telegram.org");
+    expect(r.headers['x-frame-options']).toBeUndefined();
+    // решта ERP — як і раніше, без фреймів
+    expect((await request(app).get('/')).headers['x-frame-options']).toBe('SAMEORIGIN');
   });
 });

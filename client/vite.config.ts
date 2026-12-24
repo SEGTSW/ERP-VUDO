@@ -7,5 +7,9 @@ export default defineConfig({
     port: 5173,
     proxy: { '/api': 'http://localhost:3000' },
   },
-  build: { sourcemap: true },
+  build: {
+    sourcemap: true,
+    // ERP + Telegram Mini App «Мої замовлення» (/tg)
+    rollupOptions: { input: { main: 'index.html', tg: 'tg.html' } },
+  },
 });

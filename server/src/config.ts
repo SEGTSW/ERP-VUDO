@@ -20,6 +20,8 @@ const schema = z.object({
   UPLOAD_DIR: z.string().default('uploads'),
   /** Токен Telegram-бота для клієнтів (від @BotFather). Без нього бот не запускається. */
   TELEGRAM_BOT_TOKEN: z.string().trim().optional(),
+  /** Адреса Mini App «Мої замовлення» (https://<домен>/tg). Без неї бот працює лише текстом. */
+  TELEGRAM_WEBAPP_URL: z.string().trim().url().optional().or(z.literal('')),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).optional(),
 });
 
@@ -42,5 +44,6 @@ export const config = {
   sessionDays: env.SESSION_DAYS,
   uploadDir: path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..', env.UPLOAD_DIR),
   telegramToken: env.TELEGRAM_BOT_TOKEN || null,
+  telegramWebAppUrl: env.TELEGRAM_WEBAPP_URL || null,
   logLevel: env.LOG_LEVEL ?? (env.NODE_ENV === 'test' ? 'silent' : 'info'),
 } as const;

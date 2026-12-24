@@ -33,7 +33,7 @@ export interface TgUpdate {
 export type ReplyMarkup =
   | { keyboard: { text: string; request_contact?: boolean }[][]; resize_keyboard?: boolean; is_persistent?: boolean; one_time_keyboard?: boolean }
   | { remove_keyboard: true }
-  | { inline_keyboard: { text: string; callback_data: string }[][] };
+  | { inline_keyboard: ({ text: string; callback_data: string } | { text: string; web_app: { url: string } })[][] };
 
 /** Надсилання повідомлення: у тестах підміняється. */
 export type Send = (chatId: number, html: string, markup?: ReplyMarkup) => Promise<void>;
@@ -65,7 +65,11 @@ export function telegramApi(token: string) {
  * Long polling: бот сам забирає оновлення з Telegram — не потрібні ні webhook, ні відкриті порти.
  * Повертає функцію зупинки.
  */
-export function startPolling(token: string, onUpdate: (u: TgUpdate, send: Send, answer: Answer) => Promise<void>): () => void {
+export function startPolling(
+  token: string,
+  onUpdate: (u: TgUpdate, send: Send, answer: Answer) => Promise<void>,
+  webAppUrl: string | null = null,
+): () => void {
   const api = telegramApi(token);
   const ac = new AbortController();
   let stopped = false;
@@ -86,7 +90,11 @@ export function startPolling(token: string, onUpdate: (u: TgUpdate, send: Send, 
       await api.call('setMyDescription', {
         description: 'Вітаємо! Тут можна подивитися, на якому етапі ваше замовлення.\n\nНатисніть «Почати» і поділіться номером телефону, вказаним у договорі.',
       });
-      logger.info(`Telegram-бот запущено: @${me.username}`);
+      // кнопка меню біля поля вводу: відкриває Mini App «Мої замовлення»
+      await api.call('setChatMenuButton', {
+        menu_button: webAppUrl ? { type: 'web_app', text: 'Мої замовлення', web_app: { url: webAppUrl } } : { type: 'commands' },
+      });
+      logger.info(`Telegram-бот запущено: @${me.username}${webAppUrl ? ` (Mini App: ${webAppUrl})` : ''}`);
     } catch (err) {
       logger.error({ err }, 'Telegram-бот: не вдалося запустити (перевірте TELEGRAM_BOT_TOKEN)');
     }

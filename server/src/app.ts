@@ -30,6 +30,7 @@ import { contractsRouter } from './routes/contracts.js';
 import { primaryRouter } from './routes/primary.js';
 import { registersRouter } from './routes/registers.js';
 import { calendarRouter } from './routes/calendar.js';
+import { tgRouter } from './bot/webapp.js';
 
 function clientDist(): string | null {
   const here = path.dirname(fileURLToPath(import.meta.url));
@@ -38,6 +39,17 @@ function clientDist(): string | null {
   }
   return null;
 }
+
+const TG_CSP = [
+  "default-src 'self'",
+  "script-src 'self' https://telegram.org",
+  "style-src 'self' 'unsafe-inline'",
+  "img-src 'self' data:",
+  "font-src 'self' data:",
+  "connect-src 'self'",
+  "object-src 'none'",
+  'frame-ancestors https://web.telegram.org https://*.telegram.org',
+].join('; ');
 
 export function createApp() {
   const app = express();
@@ -79,6 +91,8 @@ export function createApp() {
   });
 
   api.use('/auth', authRouter);
+  // Telegram Mini App: доступ за підписом Telegram (initData), без сесії ERP
+  api.use('/tg', tgRouter);
   api.use(requireAuth);
   api.use(usersRouter);
   api.use(profileRouter);
@@ -110,6 +124,13 @@ export function createApp() {
   // Зібраний інтерфейс (production): статика + усі інші шляхи віддають index.html.
   const dist = clientDist();
   if (dist) {
+    // Mini App відкривається всередині Telegram (у Telegram Web — у фреймі) і підключає скрипт telegram.org
+    app.get(['/tg', '/tg/'], (_req, res) => {
+      res.set('Cache-Control', 'no-cache');
+      res.set('Content-Security-Policy', TG_CSP);
+      res.removeHeader('X-Frame-Options');
+      res.sendFile(path.join(dist, 'tg.html'));
+    });
     app.use(express.static(dist, { index: false, maxAge: '1y', immutable: true }));
     app.get('/{*path}', (_req, res) => {
       res.set('Cache-Control', 'no-cache');

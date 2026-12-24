@@ -21,7 +21,7 @@ async function main() {
   purge.unref();
 
   // Telegram-бот для клієнтів — у тому ж процесі, якщо задано токен.
-  const stopBot = config.telegramToken ? startPolling(config.telegramToken, (u, send, answer) => handleUpdate(pool, u, send, answer)) : null;
+  const stopBot = config.telegramToken ? startPolling(config.telegramToken, (u, send, answer) => handleUpdate(pool, u, send, answer), config.telegramWebAppUrl) : null;
   // сповіщення клієнтам про статус і дати — кожні 30 с
   let draining = false;
   const notify = config.telegramToken
