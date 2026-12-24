@@ -62,9 +62,12 @@ export function WorksGantt() {
 
   const filtered = all.filter((t) => (!stage || t.stage === stage) && (!who || String(t.assigneeId ?? 0) === who) && (showDone || (t.orderStatus !== 'Закрито' && t.progress < 100)));
   const planned = filtered.filter((t) => t.sched.planned);
-  // без днів — лише етапи, що вже «на часі» (те саме правило, що й для нагадування)
-  const unplanned = filtered.filter((t) => !t.sched.planned && t.progress < 100 && remindNow(t));
-  const mine = all.filter((t) => (t.assigneeId === user.id || t.team.includes(user.id)) && !t.sched.planned && t.progress < 100 && remindNow(t));
+  // Нагадування «вкажіть дні» (зелена плашка): етапи без днів, що вже «на часі».
+  // Виконавцю — лише свої; менеджеру й адміну — усі (з іменем відповідального), щоб нічого не загубилось.
+  const office = isOffice(user);
+  const mine = all.filter(
+    (t) => !t.sched.planned && t.progress < 100 && remindNow(t) && (office || t.assigneeId === user.id || t.team.includes(user.id)),
+  );
 
   const people = useMemo(() => {
     const m = new Map<number, string>();
@@ -203,10 +206,11 @@ export function WorksGantt() {
     <>
       {!!mine.length && (
         <div className="mine">
-          <b>Вкажіть, скільки днів займуть ваші етапи ({mine.length}):</b>
+          <b>{office ? 'Етапи без кількості днів' : 'Вкажіть, скільки днів займуть ваші етапи'} ({mine.length}):</b>
           {mine.map((t) => (
             <button key={t.id} type="button" className="btn sm pri" onClick={() => setOpen(t)}>
               №{t.orderNum} · {t.clientName} · {t.stage.toLowerCase()}
+              {office && t.assigneeId !== user.id ? ` · ${(t.assigneeName ?? 'без відповідального').split(' ')[0]}` : ''}
             </button>
           ))}
         </div>
@@ -252,27 +256,6 @@ export function WorksGantt() {
           </span>
         </div>
       </div>
-      {!!unplanned.length && (
-        <div className="panel" style={{ padding: '4px 14px', marginBottom: 12 }}>
-          <div className="muted" style={{ fontSize: 12, padding: '6px 0 2px' }}>
-            Без кількості днів ({unplanned.length}) — на діаграмі їх ще немає:
-          </div>
-          <div className="list">
-            {unplanned.map((t) => (
-              <div className="li" key={t.id} style={{ cursor: 'pointer' }} role="button" tabIndex={0} onClick={() => setOpen(t)} onKeyDown={(e) => e.key === 'Enter' && setOpen(t)}>
-                <div className="m">
-                  №{t.orderNum} · {t.clientName} · {t.stage.toLowerCase()}
-                  <small>
-                    {t.assigneeName ?? 'без відповідального'}
-                    {dueOf(t) ? ` · ${dueWord(t)} ${t.stage === 'Монтаж' ? '' : 'до '}${ddmm(dueOf(t))}` : ''}
-                  </small>
-                </div>
-                <span className="btn sm">Вказати дні</span>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
       <div className="gantt" ref={scroller}>
         <div className="g-in" style={{ width: W }}>
           <div className="g-head">
