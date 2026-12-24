@@ -1,6 +1,6 @@
 import { useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { addDays, daysBetween, fmtDate, initials, isOffice } from '@vudo/shared';
+import { STATUSES, addDays, daysBetween, fmtDate, initials, isOffice } from '@vudo/shared';
 import { api } from '../api';
 import { useMe } from '../session';
 import type { PlanTaskFull } from '../types';
@@ -15,6 +15,15 @@ interface WorkTask extends PlanTaskFull {
 type Stage = 'Конструктив' | 'Монтаж';
 /** Дата з картки замовлення, до якої етап має бути готовий: конструктив — «Дата конструктиву», монтаж — «Дата монтажу». */
 const dueOf = (t: WorkTask) => (t.stage === 'Монтаж' ? t.installDate : t.constructiveDate);
+/**
+ * Нагадування «вкажіть дні» — лише коли замовлення дійшло до відповідного статусу (і далі):
+ * конструктив — від «Проєктування», монтаж — від «Монтаж». Закрито / Рекламація / Відмова — без нагадувань.
+ */
+const REMIND_FROM: Record<Stage, number> = { 'Конструктив': STATUSES.indexOf('Проєктування'), 'Монтаж': STATUSES.indexOf('Монтаж') };
+const remindNow = (t: WorkTask) => {
+  const i = (STATUSES as readonly string[]).indexOf(t.orderStatus);
+  return i >= REMIND_FROM[t.stage as Stage] && t.orderStatus !== 'Закрито';
+};
 const dueWord = (t: WorkTask) => (t.stage === 'Монтаж' ? 'монтаж' : 'здати');
 
 /** Шкала: 28 днів назад і 70 вперед, клітинка — 28 px. */
@@ -54,7 +63,7 @@ export function WorksGantt() {
   const filtered = all.filter((t) => (!stage || t.stage === stage) && (!who || String(t.assigneeId ?? 0) === who) && (showDone || (t.orderStatus !== 'Закрито' && t.progress < 100)));
   const planned = filtered.filter((t) => t.sched.planned);
   const unplanned = filtered.filter((t) => !t.sched.planned && t.progress < 100);
-  const mine = all.filter((t) => (t.assigneeId === user.id || t.team.includes(user.id)) && !t.sched.planned && t.progress < 100 && t.orderStatus !== 'Закрито');
+  const mine = all.filter((t) => (t.assigneeId === user.id || t.team.includes(user.id)) && !t.sched.planned && t.progress < 100 && remindNow(t));
 
   const people = useMemo(() => {
     const m = new Map<number, string>();
