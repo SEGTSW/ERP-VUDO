@@ -126,6 +126,17 @@ export function execList(orders: OrderAgg[], me: User) {
   }));
 }
 
+/** Посилання вкладки «Файли» (Google Диск тощо); виконавцям — без «Прорахунки / специфікації». */
+async function links(db: Db, orderId: number, office: boolean) {
+  const r = await db.query(
+    `SELECT l.id, l.category, l.url, l.title, l.created_at AS "createdAt", l.created_by AS "createdBy", u.name AS "byName"
+       FROM order_links l LEFT JOIN users u ON u.id = l.created_by
+      WHERE l.order_id = $1 AND ($2 OR l.category <> 'spec') ORDER BY l.id DESC`,
+    [orderId, office],
+  );
+  return r.rows;
+}
+
 async function comments(db: Db, orderId: number) {
   const r = await db.query(
     `SELECT c.id, c.text, c.created_at AS "createdAt", c.created_by AS "createdBy", u.name AS "byName"
@@ -211,6 +222,7 @@ export async function officeCard(db: Db, o: OrderAgg, s: Settings, me: User) {
     items: o.items.map((i) => ({ ...i, calc: items.get(i.id)! })),
     payments: o.payments.map((p) => ({ id: p.id, sum: p.sum, type: p.type, method: p.method, date: p.date, comment: p.comment, byName: p.byName })),
     files: o.files.map(fileView),
+    links: await links(db, o.id, true),
     comments: await comments(db, o.id),
     tasks: tasksView(o),
     history: history.rows,
@@ -255,6 +267,7 @@ export async function execCard(db: Db, o: OrderAgg, me: User) {
     afterContract: afterContract(o.status),
     items: o.items.map((i) => ({ id: i.id, name: i.name, type: i.type, description: i.description })),
     files: o.files.filter((f) => f.category !== 'spec').map(fileView),
+    links: await links(db, o.id, false),
     comments: await comments(db, o.id),
     tasks: tasksView(o),
     myStages: o.tasks.filter((t) => t.assigneeId === me.id || stageTeam(o, t.stage).includes(me.id)).map((t) => t.stage),

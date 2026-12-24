@@ -140,6 +140,16 @@ export interface OrderFile {
   byName: string | null;
 }
 
+export interface OrderLink {
+  id: number;
+  category: OrderFile['category'];
+  url: string;
+  title: string | null;
+  createdAt: string;
+  createdBy: number | null;
+  byName: string | null;
+}
+
 export interface OrderComment {
   id: number;
   text: string;
@@ -200,6 +210,7 @@ export interface OfficeCard {
   items: OrderItem[];
   payments: { id: number; sum: number; type: string; method: string; date: string; comment: string | null; byName: string | null }[];
   files: OrderFile[];
+  links: OrderLink[];
   comments: OrderComment[];
   tasks: PlanTask[];
   history: { id: number; at: string; text: string; byName: string }[];
@@ -232,6 +243,7 @@ export interface ExecCard {
   claimText: string | null;
   items: { id: number; name: string; type: string; description: string | null }[];
   files: OrderFile[];
+  links: OrderLink[];
   comments: OrderComment[];
   tasks: PlanTask[];
   myStages: PlanStage[];

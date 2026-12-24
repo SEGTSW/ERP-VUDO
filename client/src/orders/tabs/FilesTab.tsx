@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react';
 import { FILE_EXTENSIONS, MAX_FILE_MB, fmtDate } from '@vudo/shared';
 import { api } from '../../api';
-import type { OrderCard, OrderFile } from '../../types';
+import type { OrderCard, OrderFile, OrderLink } from '../../types';
 import { mb } from '../../ui/bits';
 import { ConfirmButton } from '../../ui/common';
 import { useMe } from '../../session';
@@ -26,18 +26,30 @@ const HINT: Record<Cat, string> = {
 const ACCEPT = ['image/*', ...FILE_EXTENSIONS.map((e) => `.${e}`)].join(',');
 
 /** Лічильник «Файли (N)»: виконавцям файли «Прорахунки / специфікації» не рахуються (і не передаються сервером). */
-export const visibleFileCount = (files: OrderFile[], office: boolean) => files.filter((f) => office || f.category !== 'spec').length;
+export const visibleFileCount = (files: OrderFile[], office: boolean, links: OrderLink[] = []) =>
+  files.filter((f) => office || f.category !== 'spec').length + links.filter((l) => office || l.category !== 'spec').length;
+
+/** Підпис посилання: назва, а без неї — сайт (drive.google.com тощо). */
+const host = (url: string) => {
+  try {
+    return new URL(url).hostname.replace(/^www\./, '');
+  } catch {
+    return url;
+  }
+};
 
 /** 6.4 Вкладка «Файли»: підвкладки з лічильниками; файл потрапляє в ту, де його додали. */
 export function FilesTab({
   id,
   files,
+  links,
   office,
   designer,
   isDesign,
 }: {
   id: number;
   files: OrderFile[];
+  links: OrderLink[];
   office: boolean;
   designer: { name: string; company: string | null } | null;
   isDesign: boolean;
@@ -49,6 +61,17 @@ export function FilesTab({
   const [sel, setSel] = useState<Cat>(cats[0]![0]);
   const cur = cats.some((c) => c[0] === sel) ? sel : cats[0]![0];
   const list = files.filter((f) => f.category === cur);
+  const linkList = links.filter((l) => l.category === cur);
+  const [linkForm, setLinkForm] = useState(false);
+  const [url, setUrl] = useState('');
+  const [title, setTitle] = useState('');
+  const addLink = useOrderAction(id, (v: { url: string; title: string }) => api.post<OrderCard>(`/orders/${id}/links`, { category: cur, ...v }), 'Посилання додано');
+  const removeLink = useOrderAction(id, (linkId: number) => api.del<OrderCard>(`/links/${linkId}`), 'Посилання видалено');
+  function submitLink() {
+    const u = url.trim();
+    if (!/^https?:\/\/\S+$/i.test(u)) return toast('Вставте повне посилання, що починається з https://', true);
+    addLink.mutate({ url: u, title: title.trim() }, { onSuccess: () => (setUrl(''), setTitle(''), setLinkForm(false)) });
+  }
 
   const upload = useOrderAction(
     id,
@@ -77,7 +100,7 @@ export function FilesTab({
       <div className="seg" style={{ alignSelf: 'flex-start' }}>
         {cats.map(([k, l]) => (
           <button key={k} type="button" aria-current={cur === k} onClick={() => setSel(k)}>
-            {l} <small>{files.filter((f) => f.category === k).length}</small>
+            {l} <small>{files.filter((f) => f.category === k).length + links.filter((x) => x.category === k).length}</small>
           </button>
         ))}
       </div>
@@ -89,13 +112,64 @@ export function FilesTab({
               <small className="muted">{designer ? `від дизайнера «${designer.company ? `${designer.name} · ${designer.company}` : designer.name}»` : 'дизайнера не вибрано'}</small>
             )}
           </div>
-          <label className="btn sm pri" style={{ cursor: 'pointer' }} aria-disabled={upload.isPending}>
-            {upload.isPending ? 'Завантаження…' : '+ Прикріпити'}
-            <input ref={input} type="file" multiple hidden accept={ACCEPT} disabled={upload.isPending} onChange={(e) => pick(e.target.files)} />
-          </label>
+          <div style={{ display: 'flex', gap: 6 }}>
+            <button type="button" className="btn sm" aria-expanded={linkForm} onClick={() => setLinkForm((v) => !v)}>
+              + Посилання
+            </button>
+            <label className="btn sm pri" style={{ cursor: 'pointer' }} aria-disabled={upload.isPending}>
+              {upload.isPending ? 'Завантаження…' : '+ Прикріпити'}
+              <input ref={input} type="file" multiple hidden accept={ACCEPT} disabled={upload.isPending} onChange={(e) => pick(e.target.files)} />
+            </label>
+          </div>
         </div>
-        {list.length ? (
+        {linkForm && (
+          <div className="fgrid" style={{ alignItems: 'end' }}>
+            <label className="f span2">
+              Посилання (Google Диск тощо)
+              <input
+                type="url"
+                autoFocus
+                value={url}
+                placeholder="https://drive.google.com/…"
+                onChange={(e) => setUrl(e.target.value)}
+                onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submitLink())}
+              />
+            </label>
+            <label className="f">
+              Назва (необовʼязково)
+              <input value={title} placeholder="напр.: Візуалізації кухні" onChange={(e) => setTitle(e.target.value)} onKeyDown={(e) => e.key === 'Enter' && (e.preventDefault(), submitLink())} />
+            </label>
+            <div style={{ display: 'flex', gap: 6 }}>
+              <button type="button" className="btn pri" disabled={addLink.isPending} onClick={submitLink}>
+                Додати
+              </button>
+              <button type="button" className="btn" onClick={() => setLinkForm(false)}>
+                Скасувати
+              </button>
+            </div>
+          </div>
+        )}
+        {list.length || linkList.length ? (
           <div className="list">
+            {linkList.map((l) => (
+              <div key={`l${l.id}`} className="li" style={{ alignItems: 'center' }}>
+                <a href={l.url} target="_blank" rel="noreferrer noopener" className="file-a">
+                  <div className="m">
+                    🔗 {l.title ?? host(l.url)}
+                    <small>
+                      {l.title ? `${host(l.url)} · ` : ''}
+                      {fmtDate(l.createdAt)} · {l.byName}
+                    </small>
+                  </div>
+                  <small className="muted">посилання</small>
+                </a>
+                {(office || (l.createdBy != null && l.createdBy === user?.id)) && (
+                  <ConfirmButton className="mini" confirmText="Видалити?" disabled={removeLink.isPending} onConfirm={() => removeLink.mutate(l.id)}>
+                    ✕
+                  </ConfirmButton>
+                )}
+              </div>
+            ))}
             {list.map((f) => (
               <div key={f.id} className="li" style={{ alignItems: 'center' }}>
                 <a href={`/api/files/${f.id}`} target="_blank" rel="noreferrer" className="file-a">
@@ -120,7 +194,7 @@ export function FilesTab({
           </div>
         ) : (
           <div className="empty" style={{ padding: 18 }}>
-            {HINT[cur]} До {MAX_FILE_MB} МБ на файл.
+            {HINT[cur]} До {MAX_FILE_MB} МБ на файл. Великі папки — посиланням на Google Диск («+ Посилання»).
           </div>
         )}
         {office && <div className="note">Вкладку «Прорахунки / специфікації» бачать лише менеджер і власник.</div>}

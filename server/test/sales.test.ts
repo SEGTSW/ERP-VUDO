@@ -339,6 +339,28 @@ describe('коментарі й файли', () => {
     expect(await logTexts()).toContain('Додано файл «фото заміру.jpg» (Інші файли)');
   });
 
+  it('посилання (Google Диск) у розділі «Файли»: додати, сховати spec від виконавця, видалити', async () => {
+    const { ids, m } = await team();
+    const o = await newOrder(m, ids.iryna);
+    const t = await loginAs('taras');
+    const a = await t.post(`/api/orders/${o.id}/links`, { category: 'constr', url: 'https://drive.google.com/drive/folders/abc', title: 'Креслення' });
+    expect(a.status).toBe(201);
+    expect(a.body.links[0]).toMatchObject({ category: 'constr', url: 'https://drive.google.com/drive/folders/abc', title: 'Креслення', byName: 'Тарас Лисенко' });
+    expect((await t.post(`/api/orders/${o.id}/links`, { category: 'other', url: 'javascript:alert(1)', title: '' })).status).toBe(400);
+    expect((await t.post(`/api/orders/${o.id}/links`, { category: 'spec', url: 'https://x.ua', title: '' })).status).toBe(403);
+    const sp = await m.post(`/api/orders/${o.id}/links`, { category: 'spec', url: 'https://docs.google.com/spreadsheets/d/1', title: '' });
+    expect(sp.body.links).toHaveLength(2);
+    const specId = sp.body.links.find((l: { category: string }) => l.category === 'spec').id;
+    const own = a.body.links[0].id;
+    // виконавець не бачить і не видаляє spec
+    expect((await t.get(`/api/orders/${o.id}`)).body.links.map((l: { id: number }) => l.id)).toEqual([own]);
+    expect((await t.del(`/api/links/${specId}`)).status).toBe(403);
+    expect((await t.del(`/api/links/${own}`)).body.links).toEqual([]);
+    expect((await m.del(`/api/links/${specId}`)).body.links).toEqual([]);
+    expect(await logTexts()).toContain('Додано посилання «Креслення» (Конструктив)');
+    expect(await logTexts()).toContain('Видалено посилання «Креслення» (Конструктив)');
+  });
+
   it('коментар видаляє автор або менеджер; чужий виконавець — ні', async () => {
     const { ids, m } = await team();
     const o = await newOrder(m, ids.iryna);

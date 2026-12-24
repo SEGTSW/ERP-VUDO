@@ -116,6 +116,66 @@ filesRouter.post('/orders/:id/files', async (req, res) => {
   res.status(201).json(isOffice(u) ? await officeCard(pool, o, await getSettings(pool), u) : await execCard(pool, o, u));
 });
 
+/** Посилання (Google Диск тощо) у розділі вкладки «Файли». Права — як для файлів. */
+filesRouter.post('/orders/:id/links', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) throw notFound();
+  const u = me(req);
+  const b = z
+    .object({
+      category: z.enum(['design', 'spec', 'tz', 'constr', 'other']),
+      url: z
+        .string()
+        .trim()
+        .max(2000)
+        .refine((v) => {
+          try {
+            return ['http:', 'https:'].includes(new URL(v).protocol);
+          } catch {
+            return false;
+          }
+        }, 'Вставте повне посилання, що починається з https://'),
+      title: z.string().trim().max(255).transform((v) => v || null),
+    })
+    .parse(req.body);
+  if (b.category === 'spec' && !isOffice(u)) throw forbidden('«Прорахунки / специфікації» додають лише менеджер і власник.');
+  await tx(async (c) => {
+    const o = await fetchOrder(c, id, true);
+    if (!o) throw notFound('Замовлення не знайдено.');
+    await c.query('INSERT INTO order_links (order_id, category, url, title, created_by) VALUES ($1, $2, $3, $4, $5)', [id, b.category, b.url, b.title, u.id]);
+    const what = `Додано посилання «${b.title ?? b.url}» (${CATEGORY_LABEL[b.category]})`;
+    await writeLog(c, b.category === 'spec'
+      ? { userId: u.id, orderId: id, folder: 'fin', finScope: 'pay', text: what }
+      : { userId: u.id, orderId: id, folder: 'files', text: what });
+  });
+  const o = (await fetchOrder(pool, id))!;
+  res.status(201).json(isOffice(u) ? await officeCard(pool, o, await getSettings(pool), u) : await execCard(pool, o, u));
+});
+
+filesRouter.delete('/links/:id', async (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isSafeInteger(id)) throw notFound();
+  const u = me(req);
+  const orderId = await tx(async (c) => {
+    const r = await c.query<{ order_id: number; url: string; title: string | null; category: Category; created_by: number | null }>(
+      'SELECT order_id, url, title, category, created_by FROM order_links WHERE id = $1 FOR UPDATE',
+      [id],
+    );
+    const l = r.rows[0];
+    if (!l) throw notFound('Посилання не знайдено.');
+    if (l.category === 'spec' && !isOffice(u)) throw forbidden();
+    if (!isOffice(u) && l.created_by !== u.id) throw forbidden('Видалити можна лише посилання, яке ви додали самі.');
+    await c.query('DELETE FROM order_links WHERE id = $1', [id]);
+    const what = `Видалено посилання «${l.title ?? l.url}» (${CATEGORY_LABEL[l.category]})`;
+    await writeLog(c, l.category === 'spec'
+      ? { userId: u.id, orderId: l.order_id, folder: 'fin', finScope: 'pay', text: what }
+      : { userId: u.id, orderId: l.order_id, folder: 'files', text: what });
+    return l.order_id;
+  });
+  const o = (await fetchOrder(pool, orderId))!;
+  res.json(isOffice(u) ? await officeCard(pool, o, await getSettings(pool), u) : await execCard(pool, o, u));
+});
+
 /** Відкрити / завантажити файл. Зображення (крім SVG) і PDF відкриваються в браузері, решта — завантажуються. */
 filesRouter.get('/files/:id', async (req, res) => {
   const id = Number(req.params.id);

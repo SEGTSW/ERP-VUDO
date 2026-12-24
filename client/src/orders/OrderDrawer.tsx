@@ -51,7 +51,7 @@ function OfficeOrder({ o }: { o: OfficeCard }) {
     ['main', 'Загальне'],
     ['items', `Попередній прорахунок (${o.items.length})`],
     ['exact', `Точний прорахунок${o.items.length ? ` (${exactDone}/${o.items.length})` : ''}`],
-    ['files', `Файли (${visibleFileCount(o.files, true)})`],
+    ['files', `Файли (${visibleFileCount(o.files, true, o.links)})`],
     ['pay', `Оплати (${o.payments.length})`],
     ...(o.owner ? ([['cost', `Витрати (${costs.data?.rows.length ?? 0})`]] as [OfficeTab, string][]) : []),
     ['plan', `План (${o.tasks.length})`],
@@ -188,7 +188,7 @@ function OfficeOrder({ o }: { o: OfficeCard }) {
         {cur === 'main' && <MainTab o={o} />}
         {cur === 'items' && <ItemsTab o={o} onExact={() => setTab('exact')} />}
         {cur === 'exact' && <ExactTab o={o} />}
-        {cur === 'files' && <FilesTab id={o.id} files={o.files} office designer={o.designer} isDesign={o.source === 'дизайнер'} />}
+        {cur === 'files' && <FilesTab id={o.id} files={o.files} links={o.links} office designer={o.designer} isDesign={o.source === 'дизайнер'} />}
         {cur === 'pay' && <PayTab o={o} />}
         {cur === 'cost' && o.owner && <CostsTab orderId={o.id} />}
         {cur === 'plan' && <PlanTab orderId={o.id} num={o.num} clientName={o.client.name} tasks={o.tasks} items={o.items} />}
@@ -236,7 +236,7 @@ function ExecOrder({ o }: { o: ExecCard }) {
   const tabs: [ExecTab, string][] = [
     ['main', 'Інформація'],
     ['items', `Вироби (${o.items.length})`],
-    ['files', `Файли (${visibleFileCount(o.files, false)})`],
+    ['files', `Файли (${visibleFileCount(o.files, false, o.links)})`],
     ['plan', `План (${o.tasks.length})`],
     ['com', `Коментарі (${o.comments.length})`],
   ];
@@ -277,7 +277,7 @@ function ExecOrder({ o }: { o: ExecCard }) {
         <SubTabs tabs={tabs} cur={cur} onChange={setTab} />
         {cur === 'main' && <ExecInfoTab o={o} />}
         {cur === 'items' && <ExecItemsTab o={o} />}
-        {cur === 'files' && <FilesTab id={o.id} files={o.files} office={false} designer={o.designer} isDesign={!!o.designer} />}
+        {cur === 'files' && <FilesTab id={o.id} files={o.files} links={o.links} office={false} designer={o.designer} isDesign={!!o.designer} />}
         {cur === 'plan' && <PlanTab orderId={o.id} num={o.num} clientName={o.client.name} tasks={o.tasks} items={o.items} />}
         {cur === 'com' && <CommentsTab id={o.id} comments={o.comments} />}
       </div>
