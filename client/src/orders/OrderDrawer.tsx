@@ -87,6 +87,7 @@ function OfficeOrder({ o }: { o: OfficeCard }) {
             <h1>{o.client.name}</h1>
             <div className="muted num" style={{ fontSize: 13 }}>
               {o.client.phone}
+              {o.client.telegram ? <> {<span className="chip tg" title="Клієнт підключив Telegram-бота: отримує сповіщення про статус і дати">Telegram</span>}</> : null}
               {o.address ? ` · ${o.address}` : ''}
             </div>
           </div>

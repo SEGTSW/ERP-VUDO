@@ -5,8 +5,8 @@ import { logger } from './logger.js';
 import { migrate } from './migrate.js';
 import { purgeExpiredSessions } from './auth/sessions.js';
 import { ensureAllPlans } from './orders/plan.js';
-import { startPolling } from './bot/telegram.js';
-import { handleUpdate } from './bot/clientBot.js';
+import { startPolling, telegramApi } from './bot/telegram.js';
+import { drainEvents, handleUpdate } from './bot/clientBot.js';
 
 async function main() {
   await migrate(pool, (m) => logger.info(m));
@@ -22,6 +22,18 @@ async function main() {
 
   // Telegram-бот для клієнтів — у тому ж процесі, якщо задано токен.
   const stopBot = config.telegramToken ? startPolling(config.telegramToken, (u, send) => handleUpdate(pool, u, send)) : null;
+  // сповіщення клієнтам про статус і дати — кожні 30 с
+  let draining = false;
+  const notify = config.telegramToken
+    ? setInterval(() => {
+        if (draining) return;
+        draining = true;
+        drainEvents(pool, telegramApi(config.telegramToken!).send)
+          .catch((err) => logger.error({ err }, 'Telegram-бот: розсилка сповіщень'))
+          .finally(() => (draining = false));
+      }, 30_000)
+    : null;
+  notify?.unref();
 
   const shutdown = (sig: string) => {
     logger.info(`${sig}: зупинка сервера`);

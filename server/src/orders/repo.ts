@@ -33,6 +33,8 @@ export interface ClientRef {
   addresses: string[];
   comment: string | null;
   archived: boolean;
+  /** Клієнт підключив Telegram-бота */
+  telegram: boolean;
 }
 
 export interface ItemRow {
@@ -131,7 +133,8 @@ export interface OrderAgg extends OrderRow {
 }
 
 export const CLIENT_COLS = (a: string) => `${a}.id, ${a}.name, ${a}.phone, ${a}.type, ${a}.source, ${a}.email, ${a}.messenger,
-  ${a}.company, ${a}.bonus_pct AS "bonusPct", ${a}.addresses, ${a}.comment, ${a}.archived`;
+  ${a}.company, ${a}.bonus_pct AS "bonusPct", ${a}.addresses, ${a}.comment, ${a}.archived,
+  EXISTS (SELECT 1 FROM tg_chats tg WHERE tg.client_id = ${a}.id) AS telegram`;
 
 const ORDER_COLS = `o.id, o.num, o.client_id AS "clientId", o.address, o.manager_id AS "managerId", m.name AS "managerName",
   o.source, o.designer_id AS "designerId", o.status, o.status_since AS "statusSince", o.measure_date AS "measureDate",

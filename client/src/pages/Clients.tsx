@@ -105,7 +105,10 @@ export function Clients() {
                 <RowLink key={c.id} onOpen={() => openClient(c.id)}>
                   <td>{c.name}</td>
                   <td>{c.type}</td>
-                  <td className="num">{c.phone}</td>
+                  <td className="num">
+                    {c.phone}
+                    {c.telegram ? <> <span className="chip tg" title="Клієнт підключив Telegram-бота: отримує сповіщення про статус і дати">Telegram</span></> : null}
+                  </td>
                   <td>{c.source}</td>
                   <td className="r num">{c.ordersCount}</td>
                   <td className="r num">{c.purchases ? money(c.purchases) : '—'}</td>
@@ -329,6 +332,7 @@ export function ClientDrawer({ id }: { id: number }) {
           <div>
             <div className="muted" style={{ fontSize: 12 }}>
               Клієнт · {c?.type ?? ''}
+              {c?.telegram ? <> · <span className="chip tg" title="Клієнт підключив Telegram-бота: отримує сповіщення про статус і дати">Telegram</span></> : null}
             </div>
             <h1>{c?.name ?? 'Завантаження…'}</h1>
           </div>

@@ -102,6 +102,8 @@ export interface ClientFull {
   addresses: string[];
   comment: string | null;
   archived: boolean;
+  /** Клієнт підключив Telegram-бота: отримує сповіщення про статус і дати */
+  telegram: boolean;
 }
 
 export interface ClientRow extends ClientFull {
