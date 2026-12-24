@@ -304,6 +304,8 @@ div.f select,div.f input{color:var(--fg);font-size:14px}
 .kb-body{font-size:15px;line-height:1.6}.kb-body h3{font-size:18px;margin:16px 0 4px}.kb-body h4{font-size:15px;margin:14px 0 2px;color:var(--accent2)}
 .kb-body p{margin:6px 0}.kb-body ul,.kb-body ol{margin:4px 0 8px;padding-left:22px}.kb-body em{color:var(--muted)}
 .chip.draft{border-color:var(--s-work-fg);color:var(--s-work-fg)}
+.chip.st-constr{background:var(--s-sale);border-color:transparent;color:var(--s-sale-fg)}
+.chip.st-mont{background:var(--s-field);border-color:transparent;color:var(--s-field-fg)}
 /* табель */
 table.ttime{min-width:0;border-collapse:separate;border-spacing:0}
 table.ttime th,table.ttime td{padding:0;border-bottom:1px solid var(--line);border-right:1px solid var(--line);text-align:center}

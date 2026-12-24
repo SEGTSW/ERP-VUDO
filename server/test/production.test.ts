@@ -349,6 +349,23 @@ describe('планування — календар обʼєктів', () => {
     expect((await t.patch(`/api/plan/rows/${row.id}`, { installDate: today })).status).toBe(403);
   });
 
+  it('розділ «Конструктив і монтаж»: лише ці два етапи; бачать менеджер, конструктор і монтажник, інші — ні', async () => {
+    const { ids, m, o, task } = await setup();
+    await m.patch(`/api/plan/tasks/${task('Конструктив').id}`, { days: 3, startDate: addDays(today, 2), progress: 0, comment: '', assigneeId: ids.maria });
+    await m.patch(`/api/plan/tasks/${task('Монтаж').id}`, { days: 1, startDate: addDays(today, 20), progress: 0, comment: '', assigneeId: ids.oleh });
+    const r = await m.get('/api/plan/works');
+    expect(r.status).toBe(200);
+    expect(r.body.tasks.map((t: { stage: string }) => t.stage).sort()).toEqual(['Конструктив', 'Монтаж']);
+    const k = r.body.tasks.find((t: { stage: string }) => t.stage === 'Конструктив');
+    expect(k).toMatchObject({ orderId: o.id, assigneeName: 'Марія Ткач', days: 3, clientName: 'Олена Петренко' });
+    expect(k.sched).toMatchObject({ planned: true, start: addDays(today, 2) });
+    expect(r.body.tasks.find((t: { stage: string }) => t.stage === 'Монтаж')).toMatchObject({ assigneeName: 'Олег Кравець', days: 1 });
+    expect(JSON.stringify(r.body)).not.toMatch(/price|korpus|10000/);
+    expect((await (await loginAs('maria')).get('/api/plan/works')).status).toBe(200);
+    expect((await (await loginAs('oleh')).get('/api/plan/works')).status).toBe(200);
+    expect((await (await loginAs('roman')).get('/api/plan/works')).status).toBe(403);
+  });
+
   it('замовлення до «Замір» зʼявляється в календарі, щойно в ньому проставили дату', async () => {
     const { ids, m, o } = await setup();
     expect((await m.get('/api/plan')).body.rows).toHaveLength(0);

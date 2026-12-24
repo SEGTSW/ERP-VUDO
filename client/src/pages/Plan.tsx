@@ -1,8 +1,11 @@
 import { useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { daysBetween, fmtDate, monthLabel, planMonths, planStats, planYears, type PlanRowLite } from '@vudo/shared';
+import { canSeeWorks, daysBetween, fmtDate, monthLabel, planMonths, planStats, planYears, type PlanRowLite } from '@vudo/shared';
 import { api, errorText } from '../api';
+import { useSearchParams } from 'react-router';
 import { useDrawer } from '../orders/hooks';
+import { useMe } from '../session';
+import { WorksGantt } from '../plan/WorksGantt';
 import { useToast } from '../ui/toast';
 import { XlButton } from '../ui/bits';
 
@@ -46,8 +49,40 @@ function monthOptions(today: string): string[] {
   return out;
 }
 
-/** 8. Планування — календар обʼєктів: рядок = виріб або група виробів обʼєкта, дати етапів, розділи по місяцях. */
+/** 8. Планування: два розділи — «Календар обʼєктів» і «Конструктив і монтаж» (діаграма; адмін, менеджер, конструктор, монтажник). */
 export function Plan() {
+  const { user } = useMe();
+  const [params, setParams] = useSearchParams();
+  const works = canSeeWorks(user) && params.get('view') === 'works';
+  const go = (v: string | null) =>
+    setParams((p) => {
+      const n = new URLSearchParams(p);
+      if (v) n.set('view', v);
+      else n.delete('view');
+      return n;
+    }, { replace: true });
+  return (
+    <>
+      <div className="bar">
+        <h1 className="grow">Планування</h1>
+        {canSeeWorks(user) && (
+          <div className="seg">
+            <button type="button" aria-current={!works} onClick={() => go(null)}>
+              Календар обʼєктів
+            </button>
+            <button type="button" aria-current={works} onClick={() => go('works')}>
+              Конструктив і монтаж
+            </button>
+          </div>
+        )}
+      </div>
+      {works ? <WorksGantt /> : <ObjectsCalendar />}
+    </>
+  );
+}
+
+/** Календар обʼєктів: рядок = виріб або група виробів обʼєкта, дати етапів, розділи по місяцях. */
+function ObjectsCalendar() {
   const qc = useQueryClient();
   const toast = useToast();
   const { openOrder } = useDrawer();
@@ -229,7 +264,7 @@ export function Plan() {
   return (
     <>
       <div className="bar">
-        <h1 className="grow">Планування</h1>
+        <span className="grow" />
         <div className="seg">
           <button type="button" aria-current={tab === 'rows'} onClick={() => setTab('rows')}>
             Обʼєкти

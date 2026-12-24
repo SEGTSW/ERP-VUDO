@@ -26,6 +26,8 @@ export const isOwner = (u: RoleHolder) => has(u, 'Адмін');
 export const isOffice = (u: RoleHolder) => has(u, 'Адмін') || has(u, 'Менеджер');
 /** Виїзні виконавці: «Мій день». */
 export const isField = (u: RoleHolder) => has(u, 'Монтажник') || has(u, 'Замірник');
+/** Розділ «Планування → Конструктив і монтаж»: адмін, менеджер, конструктор, монтажник. */
+export const canSeeWorks = (u: RoleHolder) => isOffice(u) || has(u, 'Конструктор') || has(u, 'Монтажник');
 /** Цех / конструктор / технолог: склад залишків. */
 export const isShop = (u: RoleHolder) => has(u, 'Цех') || has(u, 'Конструктор') || has(u, 'Технолог');
 
