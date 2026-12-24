@@ -62,7 +62,8 @@ export function WorksGantt() {
 
   const filtered = all.filter((t) => (!stage || t.stage === stage) && (!who || String(t.assigneeId ?? 0) === who) && (showDone || (t.orderStatus !== 'Закрито' && t.progress < 100)));
   const planned = filtered.filter((t) => t.sched.planned);
-  const unplanned = filtered.filter((t) => !t.sched.planned && t.progress < 100);
+  // без днів — лише етапи, що вже «на часі» (те саме правило, що й для нагадування)
+  const unplanned = filtered.filter((t) => !t.sched.planned && t.progress < 100 && remindNow(t));
   const mine = all.filter((t) => (t.assigneeId === user.id || t.team.includes(user.id)) && !t.sched.planned && t.progress < 100 && remindNow(t));
 
   const people = useMemo(() => {
