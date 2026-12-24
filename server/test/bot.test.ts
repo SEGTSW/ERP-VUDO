@@ -1,6 +1,6 @@
 import { afterAll, beforeEach, describe, expect, it } from 'vitest';
 import { pool } from '../src/db.js';
-import { BTN_MANAGER, BTN_OTHER, drainEvents, handleUpdate } from '../src/bot/clientBot.js';
+import { BTN_MANAGER, drainEvents, handleUpdate } from '../src/bot/clientBot.js';
 import type { TgMessage } from '../src/bot/telegram.js';
 import { loginAs, makeUser, resetDb } from './helpers.js';
 
@@ -32,8 +32,8 @@ describe('Telegram-бот для клієнтів', () => {
 
   it('без номера просить поділитися контактом', async () => {
     await msg({ text: '/start' });
-    expect(last()).toMatch(/Поділитися номером/);
-    expect(last()).toMatch(/напишіть номер телефону/);
+    expect(last()).toMatch(/Поділіться номером телефону, вказаним у договорі/);
+    expect(last()).toMatch(/напишіть номер вручну/);
     expect(JSON.stringify(sent.at(-1)!.markup)).toContain('"request_contact":true');
   });
 
@@ -50,14 +50,23 @@ describe('Telegram-бот для клієнтів', () => {
     await pool.query(`UPDATE orders SET measure_date = '2027-01-15' WHERE id = $1`, [o.id]);
     await msg({ contact: { phone_number: '+380671112233', user_id: TG } });
     expect(sent[0]!.text).toMatch(/Номер підтверджено/);
-    expect(last()).toContain(`Замовлення №${o.num}`);
-    expect(last()).toContain('Статус: <b>Готуємо прорахунок</b>');
-    expect(last()).toContain('Замір: 15.01.2027');
-    expect(last()).not.toMatch(/вартість/i);
+    expect(last()).toContain('Ваші замовлення:');
+    expect(last()).toContain(`<b>№${o.num}</b>`);
+    expect(last()).toContain('Зараз: Готуємо прорахунок');
+    expect(last()).toContain('<i>Крок 1 із 6 · замір 15 січня 2027</i>');
+    expect(sent.at(-1)!.markup).toEqual({ inline_keyboard: [[{ text: `Етапи: №${o.num}`, callback_data: `st:${o.id}` }]] });
+    // кнопка «Етапи» → чек-лист
+    await handleUpdate(pool, { update_id: uid++, callback_query: { id: 'c1', from: { id: TG }, data: `st:${o.id}`, message: { message_id: 1, chat: { id: TG, type: 'private' } } } }, send);
+    expect(last()).toContain('🟠 <b>Прийнято (зараз)</b>');
+    expect(last()).toContain('⚪️ Замір');
+    expect(last()).toContain('<i>Дата заміру: 15 січня 2027</i>');
+    // чуже замовлення через кнопку не відкривається
+    await handleUpdate(pool, { update_id: uid++, callback_query: { id: 'c2', from: { id: TG }, data: 'st:999999', message: { message_id: 1, chat: { id: TG, type: 'private' } } } }, send);
+    expect(last()).toBe('Замовлення не знайдено.');
     expect((await pool.query('SELECT client_id FROM tg_chats WHERE chat_id = $1', [TG])).rows[0].client_id).toBe(o.client.id);
     // далі — без повторного номера
-    await msg({ text: 'будь-що' });
-    expect(last()).toContain(`Замовлення №${o.num}`);
+    await msg({ text: 'Мої замовлення' });
+    expect(last()).toContain(`<b>№${o.num}</b>`);
     await msg({ text: BTN_MANAGER });
     expect(last()).toContain('Ваш менеджер: <b>Ірина</b>');
     expect(last()).toContain('+380 50 000 00 01');
@@ -92,9 +101,9 @@ describe('Telegram-бот для клієнтів', () => {
     // ще не минула затримка — нічого
     expect(await drainEvents(pool, send, { quietHours: false })).toBe(0);
     expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(1);
-    expect(last()).toContain(`Замовлення №${o.num}`);
-    expect(last()).toContain('Новий статус: <b>Прорахунок готовий — чекаємо вашого рішення</b>');
-    expect(last()).toContain('Дата заміру: <b>03.02.2027</b>');
+    expect(last()).toMatch(/^Потрібне ваше рішення\n<b>№/);
+    expect(last()).toContain('👉 Прорахунок готовий — чекаємо вашого рішення');
+    expect(last()).toContain('📏 Дата заміру: <b>3 лютого 2027</b>');
     // вдруге не надсилається
     expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(0);
     // відмова — мовчки
@@ -120,7 +129,8 @@ describe('Telegram-бот для клієнтів', () => {
   it('заблокував бота — чат видаляється', async () => {
     const { m, o } = await setup();
     await msg({ contact: { phone_number: '+380671112233', user_id: TG } });
-    await m.post(`/api/orders/${o.id}/status`, { to: 'Прорахунок', mode: 'step' });
+    expect(m).toBeTruthy();
+    await pool.query(`UPDATE orders SET status = 'Замір' WHERE id = $1`, [o.id]);
     const blocked = async () => {
       throw new Error('Telegram sendMessage: Forbidden: bot was blocked by the user');
     };
@@ -136,10 +146,10 @@ describe('Telegram-бот для клієнтів', () => {
     await msg({ text: '999' });
     expect(last()).toMatch(/Не знайшли замовлення/);
     await msg({ text: `№${o.num}` });
-    expect(last()).toContain(`Замовлення №${o.num}`);
+    expect(last()).toContain(`<b>№${o.num}</b>`);
     expect((await pool.query('SELECT client_id FROM tg_chats WHERE chat_id = $1', [TG])).rows[0].client_id).toBe(o.client.id);
-    // «Інший номер» — відв'язує
-    await msg({ text: BTN_OTHER });
+    // «/phone» — інший номер, відв'язує
+    await msg({ text: '/phone' });
     expect((await pool.query('SELECT 1 FROM tg_chats')).rowCount).toBe(0);
     // ліміт спроб
     await msg({ text: '+380671112233' });
@@ -153,5 +163,27 @@ describe('Telegram-бот для клієнтів', () => {
     await setup();
     await msg({ text: '0939999999' });
     expect(last()).toMatch(/введіть № замовлення/);
+  });
+
+  it('сповіщення лише при зміні етапу: всередині «Виробництва» — мовчки; на монтаж — «Етап замовлення змінився»', async () => {
+    const { o } = await setup();
+    await msg({ contact: { phone_number: '+380671112233', user_id: TG } });
+    await pool.query(`UPDATE orders SET status = 'Комплектування' WHERE id = $1`, [o.id]);
+    await drainEvents(pool, send, { debounceSec: 0, quietHours: false });
+    sent = [];
+    await pool.query(`UPDATE orders SET status = 'Збирання' WHERE id = $1`, [o.id]);
+    expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(0);
+    await pool.query(`UPDATE orders SET status = 'Монтаж', install_date = '2027-01-20' WHERE id = $1`, [o.id]);
+    expect(await drainEvents(pool, send, { debounceSec: 0, quietHours: false })).toBe(1);
+    expect(last()).toMatch(/^Етап замовлення змінився\n/);
+    expect(last()).toContain('✅ Виробництво');
+    expect(last()).toContain('🟠 <b>Монтаж (зараз)</b>');
+    expect(last()).toContain('⚪️ Завершено');
+    expect(last()).toContain('<i>Орієнтовна готовність: 20 січня 2027</i>');
+    expect(last()).toContain('🛠 Дата монтажу: <b>20 січня 2027</b>');
+    // лише дата — коротке повідомлення
+    await pool.query(`UPDATE orders SET install_date = '2027-01-22' WHERE id = $1`, [o.id]);
+    await drainEvents(pool, send, { debounceSec: 0, quietHours: false });
+    expect(last()).toBe(`<b>№${o.num}</b>\n🛠 Дата монтажу: <b>22 січня 2027</b>`);
   });
 });

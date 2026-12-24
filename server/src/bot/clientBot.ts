@@ -1,45 +1,111 @@
-import { CLAIM, REFUSAL, fmtDate, money, phoneKey, statusIndex, type Status } from '@vudo/shared';
+import { CLAIM, REFUSAL, money, phoneKey, statusIndex, type Status } from '@vudo/shared';
 import type { Db } from '../db.js';
 import { DESIGNER } from '../clients.js';
 import { compute, fetchOrders, type OrderAgg } from '../orders/repo.js';
 import { getSettings } from '../settings.js';
-import type { ReplyMarkup, Send, TgUpdate } from './telegram.js';
+import type { Answer, ReplyMarkup, Send, TgUpdate } from './telegram.js';
 
 /**
- * Telegram-бот для клієнтів. Клієнт ділиться номером кнопкою (Telegram підтверджує, що номер — його),
- * бот знаходить клієнта в ERP за телефоном і показує його замовлення: статус, дати, оплати.
+ * Telegram-бот для клієнтів «Мої замовлення». Клієнт ділиться номером кнопкою (Telegram підтверджує, що номер — його)
+ * або вписує номер вручну + № замовлення; бот показує замовлення по етапах і пише, коли етап змінився.
  */
 
-export const BTN_ORDERS = '📋 Мої замовлення';
-export const BTN_MANAGER = '📞 Менеджер';
-export const BTN_OTHER = '🔄 Інший номер';
-const BTN_SHARE = '📱 Поділитися номером';
+export const BTN_ORDERS = 'Мої замовлення';
+export const BTN_MANAGER = 'Зв’язатися з менеджером';
+const BTN_SHARE = 'Поділитися номером';
+/** Кнопки попередньої версії бота — щоб старі клавіатури в клієнтів працювали. */
+const LEGACY_MANAGER = ['📞 Менеджер', 'Зв\'язатися з менеджером'];
+const LEGACY_OTHER = '🔄 Інший номер';
 
-const MENU: ReplyMarkup = { keyboard: [[{ text: BTN_ORDERS }, { text: BTN_MANAGER }], [{ text: BTN_OTHER }]], resize_keyboard: true, is_persistent: true };
-const ASK_PHONE: ReplyMarkup = { keyboard: [[{ text: BTN_SHARE, request_contact: true }]], resize_keyboard: true, one_time_keyboard: true };
+const MENU: ReplyMarkup = { keyboard: [[{ text: BTN_ORDERS }], [{ text: BTN_MANAGER }]], resize_keyboard: true, is_persistent: true };
+const ASK_PHONE: ReplyMarkup = { keyboard: [[{ text: BTN_SHARE, request_contact: true }]], resize_keyboard: true, is_persistent: true };
 
-/** Статус зрозумілими для клієнта словами. */
-const CLIENT_STATUS: Record<string, string> = {
-  Звернення: 'Заявку отримано',
+/* ---------- Етапи для клієнта ---------- */
+
+export const STAGES = ['Прийнято', 'Замір', 'Проєкт', 'Виробництво', 'Монтаж', 'Завершено'] as const;
+
+/** Етап клієнта (0…5) за статусом ERP. */
+export function stageOf(s: Status | string): number {
+  if (s === CLAIM || s === 'Закрито') return 5;
+  const i = statusIndex(s as Status);
+  if (i <= statusIndex('Очікує рішення по прорахунку')) return 0;
+  if (s === 'Замір') return 1;
+  if (i <= statusIndex('Проєкт погоджено')) return 2;
+  if (i <= statusIndex('Збирання')) return 3;
+  return 4;
+}
+
+/** «Зараз: …» — зрозумілими словами; там, де чекаємо клієнта, — прямо про це. */
+const NOW: Record<string, string> = {
+  Звернення: 'Заявку прийнято',
   Прорахунок: 'Готуємо прорахунок',
   'Очікує рішення по прорахунку': 'Прорахунок готовий — чекаємо вашого рішення',
   Замір: 'Замір',
-  Проєктування: 'Готуємо проєкт',
+  Проєктування: 'Проєкт',
   'Очікує рішення по проєкту': 'Проєкт готовий — чекаємо вашого рішення',
-  'Проєкт погоджено': 'Проєкт погоджено, готуємо договір',
-  'Договір / аванс отримано': 'Договір укладено, замовлення в роботі',
-  Комплектування: 'Замовляємо й комплектуємо матеріали',
-  Збирання: 'Виготовляємо меблі',
+  'Проєкт погоджено': 'Проєкт погоджено',
   Монтаж: 'Монтаж',
-  Закрито: 'Виконано ✅',
-  [CLAIM]: 'Гарантійне звернення — працюємо над ним',
+  Закрито: 'Завершено',
+  [CLAIM]: 'Гарантійне обслуговування',
 };
+const nowText = (s: string): string => NOW[s] ?? STAGES[stageOf(s)] ?? s;
+const WAITING = ['Очікує рішення по прорахунку', 'Очікує рішення по проєкту'];
+
+const MONTHS = ['січня', 'лютого', 'березня', 'квітня', 'травня', 'червня', 'липня', 'серпня', 'вересня', 'жовтня', 'листопада', 'грудня'];
+/** 2027-01-20 → «20 січня 2027» */
+export const longDate = (d: string) => `${Number(d.slice(8, 10))} ${MONTHS[Number(d.slice(5, 7)) - 1]} ${d.slice(0, 4)}`;
 
 const esc = (s: string) => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
-/** Ціну показуємо, коли прорахунок уже готовий (після статусу «Прорахунок»). */
-const priceKnown = (s: Status) => s === CLAIM || statusIndex(s) > statusIndex('Прорахунок');
-const contractDone = (o: OrderAgg) => o.contractDate != null || o.status === CLAIM || statusIndex(o.status) >= statusIndex('Договір / аванс отримано');
+/** Назва замовлення для клієнта: вироби («Кухня», «Кухня, Шафа +1»). */
+function titleOf(o: OrderAgg): string {
+  const names = o.items.map((i) => i.name.trim()).filter(Boolean);
+  if (!names.length) return '';
+  const t = names.slice(0, 2).join(', ') + (names.length > 2 ? ` +${names.length - 2}` : '');
+  return t.length > 40 ? `${t.slice(0, 39)}…` : t;
+}
+const header = (o: OrderAgg) => `<b>№${esc(o.num)}${titleOf(o) ? ` · ${esc(titleOf(o))}` : ''}</b>`;
+
+/** Дата для рядка «Крок …»: до заміру — дата заміру, далі — дата монтажу (готовність). */
+function dateNote(o: OrderAgg): string {
+  if (o.status === 'Закрито') return o.closedDate ? `завершено ${longDate(o.closedDate)}` : '';
+  if (stageOf(o.status) <= 1 && o.measureDate) return `замір ${longDate(o.measureDate)}`;
+  if (o.installDate) return `готовність ${longDate(o.installDate)}`;
+  return '';
+}
+
+/** Блок у списку «Ваші замовлення». */
+export function listBlock(o: OrderAgg): string {
+  const step = o.status === CLAIM ? '' : `Крок ${stageOf(o.status) + 1} із ${STAGES.length}`;
+  const note = [step, dateNote(o)].filter(Boolean).join(' · ');
+  return [header(o), `Зараз: ${esc(nowText(o.status))}`, note ? `<i>${note}</i>` : ''].filter(Boolean).join('\n');
+}
+
+/** Чек-лист етапів: ✅ пройдено, 🟠 зараз, ⚪️ попереду. */
+export function stagesBlock(o: OrderAgg, money_?: { price: number; paid: number; debt: number }): string {
+  const cur = stageOf(o.status);
+  const done = o.status === 'Закрито' || o.status === CLAIM;
+  const lines = [header(o)];
+  STAGES.forEach((st, i) => {
+    if (i < cur || (done && i === cur)) lines.push(`✅ ${st}`);
+    else if (i === cur) lines.push(`🟠 <b>${st} (зараз)</b>`);
+    else lines.push(`⚪️ ${st}`);
+  });
+  if (o.status === CLAIM) lines.push('🟠 <b>Гарантійне обслуговування (зараз)</b>');
+  if (WAITING.includes(o.status)) lines.push('', `👉 ${esc(nowText(o.status))}`);
+  const extra: string[] = [];
+  if (!done) {
+    if (cur <= 1 && o.measureDate) extra.push(`Дата заміру: ${longDate(o.measureDate)}`);
+    if (o.installDate) extra.push(`Орієнтовна готовність: ${longDate(o.installDate)}`);
+  }
+  if (money_ && money_.price > 0 && statusIndex(o.status as Status) > statusIndex('Прорахунок')) {
+    extra.push(`Оплачено ${money(money_.paid)} з ${money(money_.price)}${money_.debt > 0 ? ` · залишок ${money(money_.debt)}` : ''}`);
+  }
+  if (extra.length) lines.push('', ...extra.map((x) => `<i>${x}</i>`));
+  return lines.join('\n');
+}
+
+/* ---------- Дані ---------- */
 
 async function linkedClient(db: Db, chatId: number): Promise<{ clientId: number | null; phone: string } | null> {
   const r = await db.query<{ clientId: number | null; phone: string }>('SELECT client_id AS "clientId", phone FROM tg_chats WHERE chat_id = $1', [chatId]);
@@ -47,40 +113,28 @@ async function linkedClient(db: Db, chatId: number): Promise<{ clientId: number 
 }
 
 async function clientOrders(db: Db, clientId: number): Promise<OrderAgg[]> {
-  return fetchOrders(db, `o.client_id = $1 AND NOT o.archived AND o.status <> '${REFUSAL}'`, [clientId]);
-}
-
-export function orderText(o: OrderAgg, price: number, paid: number, debt: number): string {
-  const lines = [`<b>Замовлення №${esc(o.num)}</b>`];
-  const items = o.items.map((i) => i.name).filter(Boolean);
-  if (items.length) lines.push(esc(items.join(', ')));
-  if (o.address) lines.push(`📍 ${esc(o.address)}`);
-  lines.push(`Статус: <b>${esc(CLIENT_STATUS[o.status] ?? o.status)}</b>`);
-  if (o.status !== 'Закрито') {
-    if (o.measureDate) lines.push(`📏 Замір: ${fmtDate(o.measureDate)}`);
-    if (o.installDate) lines.push(`🛠 Монтаж: ${fmtDate(o.installDate)}`);
-  }
-  if (priceKnown(o.status) && price > 0) {
-    lines.push(`💰 ${contractDone(o) ? 'Вартість' : 'Попередня вартість'}: ${money(price)}`);
-    if (paid > 0) lines.push(`Оплачено: ${money(paid)}${debt > 0 ? ` · залишок ${money(debt)}` : ''}`);
-  }
-  return lines.join('\n');
+  const os = await fetchOrders(db, `o.client_id = $1 AND NOT o.archived AND o.status <> '${REFUSAL}'`, [clientId]);
+  // спершу в роботі, потім завершені
+  return os.sort((a, b) => Number(a.status === 'Закрито') - Number(b.status === 'Закрито')).slice(0, 10);
 }
 
 async function sendOrders(db: Db, send: Send, chatId: number, clientId: number) {
   const orders = await clientOrders(db, clientId);
   if (!orders.length) {
-    await send(chatId, 'Зараз активних замовлень за вашим номером немає. Якщо це помилка — напишіть або зателефонуйте нам.', MENU);
+    await send(chatId, 'Зараз активних замовлень за вашим номером немає. Якщо це помилка — зв’яжіться з менеджером.', MENU);
     return;
   }
-  const s = await getSettings(db);
-  // спершу в роботі, потім виконані
-  orders.sort((a, b) => Number(a.status === 'Закрито') - Number(b.status === 'Закрито'));
-  const texts = orders.slice(0, 10).map((o) => {
-    const c = compute(o, s).calc;
-    return orderText(o, c.price, c.paid, c.debt);
-  });
-  await send(chatId, texts.join('\n\n'), MENU);
+  const titles = orders.map(titleOf);
+  const unique = new Set(titles).size === titles.length && titles.every(Boolean);
+  const buttons = orders.map((o, i) => [{ text: `Етапи: ${unique ? titles[i] : `№${o.num}`}`, callback_data: `st:${o.id}` }]);
+  await send(chatId, ['Ваші замовлення:', ...orders.map(listBlock)].join('\n\n'), { inline_keyboard: buttons });
+}
+
+async function sendStages(db: Db, send: Send, chatId: number, clientId: number, orderId: number) {
+  const o = (await fetchOrders(db, `o.id = $1 AND o.client_id = $2 AND NOT o.archived AND o.status <> '${REFUSAL}'`, [orderId, clientId]))[0];
+  if (!o) return send(chatId, 'Замовлення не знайдено.', MENU);
+  const c = compute(o, await getSettings(db)).calc;
+  await send(chatId, stagesBlock(o, c), MENU);
 }
 
 async function sendManager(db: Db, send: Send, chatId: number, clientId: number) {
@@ -95,7 +149,25 @@ async function sendManager(db: Db, send: Send, chatId: number, clientId: number)
   await send(chatId, `Ваш менеджер: <b>${esc(first)}</b>${m.phone ? `\n📞 ${esc(m.phone)}` : ''}`, MENU);
 }
 
-export async function handleUpdate(db: Db, u: TgUpdate, send: Send): Promise<void> {
+const WELCOME =
+  'Вітаємо! Тут можна подивитися, на якому етапі ваше замовлення.\n\nПоділіться номером телефону, вказаним у договорі, щоб ми знайшли ваші замовлення.\n\n<i>Або напишіть номер вручну, наприклад 0671234567.</i>';
+const PHONE_PROMPT = 'Поділіться номером кнопкою нижче або напишіть номер телефону, вказаний у договорі (наприклад, 0671234567).';
+
+/* ---------- Обробка повідомлень ---------- */
+
+export async function handleUpdate(db: Db, u: TgUpdate, send: Send, answer: Answer = async () => {}): Promise<void> {
+  const cb = u.callback_query;
+  if (cb) {
+    await answer(cb.id).catch(() => {});
+    const chatId = cb.message?.chat.id;
+    if (!chatId || cb.message?.chat.type !== 'private') return;
+    const link = await linkedClient(db, chatId);
+    const m = /^st:(\d+)$/.exec(cb.data ?? '');
+    if (!link?.clientId) return void (await send(chatId, WELCOME, ASK_PHONE));
+    if (m) await sendStages(db, send, chatId, link.clientId, Number(m[1]));
+    return;
+  }
+
   const msg = u.message;
   if (!msg || msg.chat.type !== 'private' || !msg.from) return;
   const chatId = msg.chat.id;
@@ -108,10 +180,7 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send): Promise<voi
     }
     await db.query('DELETE FROM tg_pending WHERE chat_id = $1', [chatId]);
     const key = phoneKey(msg.contact.phone_number);
-    const c = await db.query<{ id: number; name: string }>(
-      `SELECT id, name FROM clients WHERE phone_key(phone) = $1 AND type <> $2 LIMIT 1`,
-      [key, DESIGNER],
-    );
+    const c = await db.query<{ id: number }>(`SELECT id FROM clients WHERE phone_key(phone) = $1 AND type <> $2 LIMIT 1`, [key, DESIGNER]);
     const client = key ? c.rows[0] : undefined;
     await db.query(
       `INSERT INTO tg_chats (chat_id, tg_user_id, phone, client_id) VALUES ($1, $2, $3, $4)
@@ -121,18 +190,18 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send): Promise<voi
     if (!client) {
       await send(
         chatId,
-        'Не знайшли замовлень за цим номером. Щойно менеджер оформить замовлення на цей номер, ви отримаєте повідомлення тут. Якщо замовлення вже є, але на інший номер, зверніться до вашого менеджера.',
+        'Не знайшли замовлень за цим номером. Щойно менеджер оформить замовлення на цей номер, ви отримаєте повідомлення тут. Якщо замовлення вже є, але на інший номер, — напишіть той номер вручну.',
         ASK_PHONE,
       );
       return;
     }
-    await send(chatId, 'Дякуємо! Номер підтверджено. Ось ваші замовлення:', MENU);
+    await send(chatId, 'Дякуємо! Номер підтверджено.', MENU);
     await sendOrders(db, send, chatId, client.id);
     return;
   }
 
   const text = (msg.text ?? '').trim();
-  if (text === BTN_OTHER || text === '/phone') {
+  if (text === LEGACY_OTHER || text === '/phone') {
     await db.query('DELETE FROM tg_chats WHERE chat_id = $1', [chatId]);
     await db.query('DELETE FROM tg_pending WHERE chat_id = $1', [chatId]);
     await send(chatId, PHONE_PROMPT, ASK_PHONE);
@@ -140,7 +209,9 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send): Promise<voi
   }
   const link = await linkedClient(db, chatId);
   if (link?.clientId) {
-    if (text === BTN_MANAGER || text === '/manager') return sendManager(db, send, chatId, link.clientId);
+    if (text === BTN_MANAGER || LEGACY_MANAGER.includes(text) || text === '/manager') return sendManager(db, send, chatId, link.clientId);
+    // клавіатура попередньої версії або /start — оновлюємо меню
+    if (text !== BTN_ORDERS && text !== '/orders') await send(chatId, 'Меню нижче 👇', MENU);
     return sendOrders(db, send, chatId, link.clientId);
   }
 
@@ -158,11 +229,8 @@ export async function handleUpdate(db: Db, u: TgUpdate, send: Send): Promise<voi
   ).rows[0];
   if (pending && /^№?\s*\d{1,8}$/.test(text)) return checkOrderNum(db, send, chatId, msg.from.id, pending.phone, text.replace(/\D/g, ''));
 
-  await send(chatId, `Вітаємо! Це бот VUDO — тут можна дізнатися статус вашого замовлення.\n${PHONE_PROMPT}`, ASK_PHONE);
+  await send(chatId, WELCOME, ASK_PHONE);
 }
-
-const PHONE_PROMPT =
-  'Натисніть кнопку «📱 Поділитися номером» нижче або напишіть номер телефону, на який оформлене замовлення (наприклад, 0671234567).';
 
 /** Спроби підтвердити номер, введений вручну: 5 на годину з чату, 10 на добу на один номер. */
 const MAX_CHAT_TRIES = 5;
@@ -203,7 +271,7 @@ async function checkOrderNum(db: Db, send: Send, chatId: number, tgUserId: numbe
     [chatId, tgUserId, phone, client.clientId],
   );
   await db.query('DELETE FROM tg_pending WHERE chat_id = $1', [chatId]);
-  await send(chatId, 'Дякуємо! Дані підтверджено. Ось ваші замовлення:', MENU);
+  await send(chatId, 'Дякуємо! Дані підтверджено.', MENU);
   await sendOrders(db, send, chatId, client.clientId);
 }
 
@@ -218,21 +286,23 @@ export interface DrainOpts {
 
 const kyivHour = () => Number(new Intl.DateTimeFormat('en-GB', { hour: 'numeric', hourCycle: 'h23', timeZone: 'Europe/Kyiv' }).format(new Date()));
 
-/** Текст сповіщення за зміненими полями; null — нічого не надсилати. */
-export function noticeText(o: OrderAgg, kinds: string[]): string | null {
-  const lines: string[] = [];
-  if (kinds.includes('new')) {
-    lines.push(`Створено нове замовлення. Статус: <b>${esc(CLIENT_STATUS[o.status] ?? o.status)}</b>`);
-  } else if (kinds.includes('status') && o.status !== REFUSAL) {
-    lines.push(`Новий статус: <b>${esc(CLIENT_STATUS[o.status] ?? o.status)}</b>`);
-    if (o.status === 'Закрито') lines.push('Дякуємо, що обрали VUDO!');
+/** Текст сповіщення; null — нічого не надсилати (напр. зміна статусу всередині того самого етапу). */
+export function noticeText(o: OrderAgg, kinds: string[], prev: string | null): string | null {
+  if (o.status === REFUSAL) return null;
+  const done = o.status === 'Закрито';
+  const dates: string[] = [];
+  if (!done) {
+    if (kinds.includes('measure')) dates.push(o.measureDate ? `📏 Дата заміру: <b>${longDate(o.measureDate)}</b>` : '📏 Дату заміру скасовано — менеджер узгодить нову.');
+    if (kinds.includes('install')) dates.push(o.installDate ? `🛠 Дата монтажу: <b>${longDate(o.installDate)}</b>` : '🛠 Дату монтажу скасовано — менеджер узгодить нову.');
   }
-  if (o.status !== REFUSAL && o.status !== 'Закрито') {
-    if (kinds.includes('measure')) lines.push(o.measureDate ? `📏 Дата заміру: <b>${fmtDate(o.measureDate)}</b>` : '📏 Дату заміру скасовано — менеджер узгодить нову.');
-    if (kinds.includes('install')) lines.push(o.installDate ? `🛠 Дата монтажу: <b>${fmtDate(o.installDate)}</b>` : '🛠 Дату монтажу скасовано — менеджер узгодить нову.');
+  const stageChanged = kinds.includes('status') && prev != null && prev !== o.status && (stageOf(prev) !== stageOf(o.status) || WAITING.includes(o.status));
+  if (kinds.includes('new') || stageChanged) {
+    const head = kinds.includes('new') ? 'Створено нове замовлення' : WAITING.includes(o.status) ? 'Потрібне ваше рішення' : 'Етап замовлення змінився';
+    const tail = done ? ['', 'Дякуємо, що обрали VUDO!'] : [];
+    return [head, stagesBlock(o), ...(dates.length ? ['', ...dates] : []), ...tail].join('\n');
   }
-  if (!lines.length) return null;
-  return [`🔔 <b>Замовлення №${esc(o.num)}</b>`, ...lines].join('\n');
+  if (!dates.length) return null;
+  return [header(o), ...dates].join('\n');
 }
 
 /** Розсилає накопичені події. Повертає кількість надісланих повідомлень. */
@@ -243,8 +313,9 @@ export async function drainEvents(db: Db, send: Send, opts: DrainOpts = {}): Pro
     if (h < 8 || h >= 21) return 0;
   }
   await db.query(`DELETE FROM tg_events WHERE sent_at < now() - interval '30 days'`);
-  const pending = await db.query<{ orderId: number; kinds: string[]; ids: number[] }>(
-    `SELECT order_id AS "orderId", array_agg(DISTINCT kind) AS kinds, array_agg(id) AS ids
+  const pending = await db.query<{ orderId: number; kinds: string[]; ids: number[]; prev: string | null }>(
+    `SELECT order_id AS "orderId", array_agg(DISTINCT kind) AS kinds, array_agg(id) AS ids,
+            (array_agg(prev ORDER BY id) FILTER (WHERE kind = 'status'))[1] AS prev
        FROM tg_events WHERE sent_at IS NULL
       GROUP BY order_id HAVING max(created_at) <= now() - make_interval(secs => $1)`,
     [debounceSec],
@@ -252,7 +323,7 @@ export async function drainEvents(db: Db, send: Send, opts: DrainOpts = {}): Pro
   let n = 0;
   for (const p of pending.rows) {
     const o = (await fetchOrders(db, 'o.id = $1', [p.orderId]))[0];
-    const text = o && !o.archived ? noticeText(o, p.kinds) : null;
+    const text = o && !o.archived ? noticeText(o, p.kinds, p.prev) : null;
     if (o && text) {
       const chats = await db.query<{ chatId: number }>('SELECT chat_id AS "chatId" FROM tg_chats WHERE client_id = $1', [o.clientId]);
       for (const ch of chats.rows) {

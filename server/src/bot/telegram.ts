@@ -18,17 +18,27 @@ export interface TgMessage {
   text?: string;
   contact?: TgContact;
 }
+export interface TgCallback {
+  id: string;
+  from: TgUser;
+  message?: TgMessage;
+  data?: string;
+}
 export interface TgUpdate {
   update_id: number;
   message?: TgMessage;
+  callback_query?: TgCallback;
 }
 
 export type ReplyMarkup =
   | { keyboard: { text: string; request_contact?: boolean }[][]; resize_keyboard?: boolean; is_persistent?: boolean; one_time_keyboard?: boolean }
-  | { remove_keyboard: true };
+  | { remove_keyboard: true }
+  | { inline_keyboard: { text: string; callback_data: string }[][] };
 
 /** Надсилання повідомлення: у тестах підміняється. */
 export type Send = (chatId: number, html: string, markup?: ReplyMarkup) => Promise<void>;
+/** Відповідь на натискання inline-кнопки (прибирає «годинник» на кнопці). */
+export type Answer = (callbackId: string) => Promise<void>;
 
 export function telegramApi(token: string) {
   const call = async <T>(method: string, body: object, signal?: AbortSignal): Promise<T> => {
@@ -45,14 +55,17 @@ export function telegramApi(token: string) {
   const send: Send = async (chatId, html, markup) => {
     await call('sendMessage', { chat_id: chatId, text: html, parse_mode: 'HTML', link_preview_options: { is_disabled: true }, reply_markup: markup });
   };
-  return { call, send };
+  const answer: Answer = async (id) => {
+    await call('answerCallbackQuery', { callback_query_id: id });
+  };
+  return { call, send, answer };
 }
 
 /**
  * Long polling: бот сам забирає оновлення з Telegram — не потрібні ні webhook, ні відкриті порти.
  * Повертає функцію зупинки.
  */
-export function startPolling(token: string, onUpdate: (u: TgUpdate, send: Send) => Promise<void>): () => void {
+export function startPolling(token: string, onUpdate: (u: TgUpdate, send: Send, answer: Answer) => Promise<void>): () => void {
   const api = telegramApi(token);
   const ac = new AbortController();
   let stopped = false;
@@ -64,10 +77,14 @@ export function startPolling(token: string, onUpdate: (u: TgUpdate, send: Send) 
       await api.call('deleteWebhook', {});
       await api.call('setMyCommands', {
         commands: [
-          { command: 'start', description: 'Почати / поділитися номером' },
           { command: 'orders', description: 'Мої замовлення' },
-          { command: 'manager', description: 'Контакт менеджера' },
+          { command: 'manager', description: 'Зв’язатися з менеджером' },
+          { command: 'phone', description: 'Вказати інший номер' },
         ],
+      });
+      await api.call('setMyShortDescription', { short_description: 'Тут можна подивитися, на якому етапі ваше замовлення меблів VUDO.' });
+      await api.call('setMyDescription', {
+        description: 'Вітаємо! Тут можна подивитися, на якому етапі ваше замовлення.\n\nНатисніть «Почати» і поділіться номером телефону, вказаним у договорі.',
       });
       logger.info(`Telegram-бот запущено: @${me.username}`);
     } catch (err) {
@@ -75,10 +92,10 @@ export function startPolling(token: string, onUpdate: (u: TgUpdate, send: Send) 
     }
     while (!stopped) {
       try {
-        const updates = await api.call<TgUpdate[]>('getUpdates', { offset, timeout: 50, allowed_updates: ['message'] }, ac.signal);
+        const updates = await api.call<TgUpdate[]>('getUpdates', { offset, timeout: 50, allowed_updates: ['message', 'callback_query'] }, ac.signal);
         for (const u of updates) {
           offset = u.update_id + 1;
-          await onUpdate(u, api.send).catch((err) => logger.error({ err }, 'Telegram-бот: помилка обробки повідомлення'));
+          await onUpdate(u, api.send, api.answer).catch((err) => logger.error({ err }, 'Telegram-бот: помилка обробки повідомлення'));
         }
       } catch (err) {
         if (stopped) break;
