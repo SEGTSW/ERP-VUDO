@@ -8,12 +8,14 @@ export function nextStatuses(s: Status): Status[] {
   const i = statusIndex(s);
   const r: Status[] = [];
   if (i < STATUSES.length) r.push(STATUSES[i]!);
+  // «Очікує рішення по прорахунку» необовʼязковий: клієнт може вирішити одразу — тоді з прорахунку прямо на замір
+  if (s === 'Прорахунок') r.push('Замір');
   if (i < CONTRACT_INDEX) r.push(REFUSAL);
   if (i >= INSTALL_INDEX) r.push(CLAIM);
   return r;
 }
 
-/** Чи доступний статус у перемикачі (Відмова — лише до договору, Рекламація — лише з 10–11). */
+/** Чи доступний статус у перемикачі (Відмова — лише до договору, Рекламація — лише з 11–12). */
 export function switchAllowed(from: Status, to: Status): boolean {
   const i = statusIndex(from);
   if (to === REFUSAL) return from !== REFUSAL && i >= 1 && i < CONTRACT_INDEX;
@@ -59,7 +61,7 @@ export function moveFields(from: Status, to: Status): MoveField[] {
 /** Перехід у статус ставить відповідним етапам плану 100 %. */
 export const STATUS_COMPLETES: Partial<Record<Status, readonly PlanStage[]>> = {
   'Проєктування': ['Замір'],
-  'Очікує рішення клієнта': ['Прорахунок'],
+  'Очікує рішення по проєкту': ['Прорахунок'],
   'Проєкт погоджено': ['Конструктив'],
   'Монтаж': ['Збірка'],
   'Закрито': ['Монтаж'],

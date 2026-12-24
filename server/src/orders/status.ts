@@ -26,7 +26,7 @@ import { completeStage, makePlan, syncMeasureTasks } from './plan.js';
 export function precheck(o: OrderAgg, to: Status, s: Settings): string | null {
   const { calc, items } = compute(o, s);
   switch (to) {
-    case 'Очікує рішення клієнта': {
+    case 'Очікує рішення по проєкту': {
       if (!o.items.length) return 'Додайте хоча б один виріб із ціною.';
       const no = o.items.filter((i) => !((items.get(i.id)?.price ?? 0) > 0));
       if (no.length) return `Немає ціни у виробах: ${no.map((i) => `«${i.name}»`).join(', ')}.`;

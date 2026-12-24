@@ -28,6 +28,26 @@ async function newOrder(m: S, managerId: number, phone = '+380 67 111 22 33', na
 
 const pre = (korpus: number) => ({ korpus });
 
+describe('статус «Очікує рішення по прорахунку»', () => {
+  it('після прорахунку; без терміну — не прострочується; можна пропустити і йти на замір', async () => {
+    const { ids, m } = await team();
+    const o = await newOrder(m, ids.iryna);
+    await m.post(`/api/orders/${o.id}/status`, { to: 'Прорахунок', mode: 'step' });
+    const r = await m.post(`/api/orders/${o.id}/status`, { to: 'Очікує рішення по прорахунку', mode: 'step' });
+    expect(r.status, JSON.stringify(r.body)).toBe(200);
+    await pool.query(`UPDATE orders SET status_since = current_date - 200 WHERE id = $1`, [o.id]);
+    expect((await m.get(`/api/orders/${o.id}`)).body).toMatchObject({ status: 'Очікує рішення по прорахунку', late: 0 });
+    // для порівняння: «Прорахунок» з нормою 2 дні — прострочений
+    const o2 = await newOrder(m, ids.iryna, '+380 67 222 33 44', 'Петро');
+    await m.post(`/api/orders/${o2.id}/status`, { to: 'Прорахунок', mode: 'step' });
+    await pool.query(`UPDATE orders SET status_since = current_date - 200 WHERE id = $1`, [o2.id]);
+    expect((await m.get(`/api/orders/${o2.id}`)).body.late).toBeGreaterThan(0);
+    // з прорахунку одразу на замір — теж можна
+    const z = await m.post(`/api/orders/${o2.id}/status`, { to: 'Замір', mode: 'step', values: { address: 'Київ', measureDate: kyivToday(), measurerId: ids.taras } });
+    expect(z.status, JSON.stringify(z.body)).toBe(200);
+  });
+});
+
 describe('нове звернення (5.2)', () => {
   it('створює клієнта і замовлення з номером 1, 2, 3…; журнал', async () => {
     const { ids, m } = await team();
@@ -154,7 +174,7 @@ describe('статуси (розділ 4)', () => {
     });
     expect(r.body.status).toBe('Замір');
     expect(r.body.address).toBe('Київ, Хрещатик 1');
-    r = await m.post(`/api/orders/${o.id}/status`, { to: 'Очікує рішення клієнта', mode: 'jump' });
+    r = await m.post(`/api/orders/${o.id}/status`, { to: 'Очікує рішення по проєкту', mode: 'jump' });
     expect(r.body.error).toMatch(/Додайте хоча б один виріб/);
     await m.post(`/api/orders/${o.id}/items`, { name: 'Шафа', type: 'інше', description: '', pre: pre(10000), designerPct: null });
     r = await m.get(`/api/orders/${o.id}`);
@@ -166,7 +186,7 @@ describe('статуси (розділ 4)', () => {
     const { ids, m } = await team();
     const o = await toPricing(m, ids.iryna, ids.taras);
     await m.post(`/api/orders/${o.id}/status`, { to: 'Проєктування', mode: 'step' });
-    const wait = await m.post(`/api/orders/${o.id}/status`, { to: 'Очікує рішення клієнта', mode: 'step' });
+    const wait = await m.post(`/api/orders/${o.id}/status`, { to: 'Очікує рішення по проєкту', mode: 'step' });
     expect(wait.body.tasks.filter((t: { progress: number }) => t.progress === 100).map((t: { stage: string }) => t.stage)).toEqual(['Прорахунок', 'Замір']);
     const pp = await m.post(`/api/orders/${o.id}/status`, { to: 'Проєкт погоджено', mode: 'step', values: { ok: true } });
     expect(pp.body).toMatchObject({ status: 'Проєкт погоджено', contractDate: null });
@@ -188,7 +208,7 @@ describe('статуси (розділ 4)', () => {
   it('кнопкою — лише наступний крок; перемикачем — пропуск з перевіркою умов усіх пропущених', async () => {
     const { ids, m } = await team();
     const o = await toPricing(m, ids.iryna, ids.taras);
-    let r = await m.post(`/api/orders/${o.id}/status`, { to: 'Очікує рішення клієнта', mode: 'step' });
+    let r = await m.post(`/api/orders/${o.id}/status`, { to: 'Очікує рішення по проєкту', mode: 'step' });
     expect(r.body.error).toMatch(/можна перейти лише в/);
     r = await m.post(`/api/orders/${o.id}/status`, { to: 'Договір / аванс отримано', mode: 'jump' });
     expect(r.body.error).toMatch(/^Щоб перейти в «Договір \/ аванс отримано»: Потрібен аванс/);

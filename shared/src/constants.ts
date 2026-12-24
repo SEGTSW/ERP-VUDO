@@ -3,9 +3,10 @@
 export const STATUSES = [
   'Звернення',
   'Прорахунок',
+  'Очікує рішення по прорахунку',
   'Замір',
   'Проєктування',
-  'Очікує рішення клієнта',
+  'Очікує рішення по проєкту',
   'Проєкт погоджено',
   'Договір / аванс отримано',
   'Комплектування',
@@ -20,20 +21,23 @@ export const CLAIM = 'Рекламація' as const;
 export type MainStatus = (typeof STATUSES)[number];
 export type Status = MainStatus | typeof REFUSAL | typeof CLAIM;
 
-/** Усі 13 статусів у порядку перемикача: 11 основних, Рекламація, Відмова. */
+/** Усі 14 статусів у порядку перемикача: 12 основних, Рекламація, Відмова. */
 export const ALL_STATUSES: readonly Status[] = [...STATUSES, CLAIM, REFUSAL];
 
 export type StatusGroup = 'sale' | 'work' | 'field' | 'done' | 'bad';
 
 /**
  * Порядок статусів погоджено із замовником (змінено відносно ТЗ v1.0):
- * до договору — 1–6 (прорахунок, замір, проєктування), договір — 7.
+ * до договору — 1–7 (прорахунок, рішення по прорахунку, замір, проєктування, рішення по проєкту, погоджено), договір — 8.
  */
-export const CONTRACT_INDEX = 7;
+export const CONTRACT_INDEX = 8;
 /** «Монтаж» — з нього доступна Рекламація. */
-export const INSTALL_INDEX = 10;
+export const INSTALL_INDEX = 11;
 
-/** Група статусу: 1–6 продажі (до договору), 7–9 робота, 10 виїзд (монтаж), 11 закрито, Відмова/Рекламація — проблема. */
+/** Статуси без норми днів: клієнт думає скільки треба — не прострочується. */
+export const NO_DEADLINE: readonly Status[] = ['Очікує рішення по прорахунку'];
+
+/** Група статусу: 1–7 продажі (до договору), 8–10 робота, 11 виїзд (монтаж), 12 закрито, Відмова/Рекламація — проблема. */
 export function statusGroup(s: Status): StatusGroup {
   if (s === REFUSAL || s === CLAIM) return 'bad';
   const i = STATUSES.indexOf(s);
@@ -43,7 +47,7 @@ export function statusGroup(s: Status): StatusGroup {
   return 'field';
 }
 
-/** Порядковий номер статусу 1–11 (0 — для Відмови/Рекламації). */
+/** Порядковий номер статусу 1–12 (0 — для Відмови/Рекламації). */
 export function statusIndex(s: Status): number {
   return STATUSES.indexOf(s as MainStatus) + 1;
 }
@@ -84,7 +88,7 @@ export const DEFAULT_NORMS: Partial<Record<MainStatus, number>> = {
   'Звернення': 1,
   'Замір': 3,
   'Прорахунок': 2,
-  'Очікує рішення клієнта': 7,
+  'Очікує рішення по проєкту': 7,
   'Проєктування': 3,
   'Комплектування': 5,
   'Збирання': 14,

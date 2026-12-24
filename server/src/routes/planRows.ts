@@ -77,7 +77,7 @@ const SELECT = `SELECT r.id, r.object, r.client, r.items,
   FROM plan_rows r LEFT JOIN users u ON u.id = r.constructor_id LEFT JOIN orders o ON o.id = r.order_id`;
 
 /** Замовлення в календарі: не архів, не Відмова; від «Замір» — або раніше, якщо вже проставлено якусь із дат. */
-const ORDER_IN_PLAN = `NOT o.archived AND o.status <> '${REFUSAL}' AND (o.status <> ALL(ARRAY['${STATUSES[0]}', '${STATUSES[1]}'])
+const ORDER_IN_PLAN = `NOT o.archived AND o.status <> '${REFUSAL}' AND (o.status <> ALL(ARRAY[${STATUSES.slice(0, STATUSES.indexOf('Замір')).map((x) => `'${x}'`).join(', ')}])
   OR COALESCE(o.measure_date, o.constructive_date, o.kit_date, o.install_date) IS NOT NULL)`;
 
 type OutRow = Record<string, unknown> & { orderId: number | null; constructorId: number | null };

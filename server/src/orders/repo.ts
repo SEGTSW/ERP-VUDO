@@ -8,6 +8,7 @@ import {
   kyivToday,
   lateDays,
   netProfit,
+  NO_DEADLINE,
   schedule,
   type Components,
   type ItemCalc,
@@ -237,7 +238,7 @@ export function compute(o: OrderAgg, s: Settings, today = kyivToday()): Computed
     s.markupPct,
   );
   const items = new Map(o.items.map((i, k) => [i.id, calcItem(inputs[k]!, s.markupPct)]));
-  return { calc, items, late: lateDays(o.statusSince, s.norms[o.status as keyof Settings['norms']], today) };
+  return { calc, items, late: lateDays(o.statusSince, NO_DEADLINE.includes(o.status) ? undefined : s.norms[o.status as keyof Settings['norms']], today) };
 }
 
 /** Постійні витрати замовлення: вказане вручну, інакше ціна × частка % (авто-частка з'явиться з розділом «Постійні витрати»). */

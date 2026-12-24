@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { MSG, PASSWORD_MIN, STATUSES, isOwner, type Settings as SettingsT } from '@vudo/shared';
+import { MSG, NO_DEADLINE, PASSWORD_MIN, STATUSES, isOwner, type Settings as SettingsT } from '@vudo/shared';
 import { api, errorText } from '../api';
 import { useMe, useSession } from '../session';
 import type { SessionInfo, SettingsView } from '../types';
@@ -257,7 +257,7 @@ function SettingsSections({ owner }: { owner: boolean }) {
       <div className="sec">
         <h2>Нормативний час у статусі, днів</h2>
         <div className="grid">
-          {STATUSES.map((st) => (
+          {STATUSES.filter((st) => !NO_DEADLINE.includes(st)).map((st) => (
             <label className="f" key={st}>
               {st}
               <NumberField
